@@ -8,23 +8,8 @@ const connectDB = async () => {
 
     console.log('✅ MongoDB Connected!');
     
-    // Seed default admin user
-    const User = require('../models/user.Model');
-    const hash = require('../utils/hash');
-    
-    const adminExists = await User.findOne({ role: 'admin' });
-    if (!adminExists) {
-      const hashedPassword = await hash.hashPassword('Admin@123');
-      const defaultAdmin = new User({
-        name: 'Super Admin',
-        username: 'admin',
-        email: 'admin@streamflow.com',
-        password: hashedPassword,
-        role: 'admin'
-      });
-      await defaultAdmin.save();
-      console.log('✅ Default Admin User Created (Username: admin | Password: Admin@123)');
-    }
+    // A problem here must never stop the site from starting
+    require('./admin')().catch(err => console.error('Admin check failed:', err.message));
 
   } catch (err) {
     console.error('❌ MongoDB Connection Failed:', err.message);

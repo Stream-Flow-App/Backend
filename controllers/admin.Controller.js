@@ -1,5 +1,6 @@
 const User = require("../models/user.Model");
 const hash = require("../utils/hash");
+const { safePattern } = require("../utils/access");
 
 exports.getUsers = async function (req, res) {
   try {
@@ -28,9 +29,9 @@ exports.getUsers = async function (req, res) {
     
     if (search) {
       query.$or = [
-        { username: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
-        { name: { $regex: search, $options: 'i' } }
+        { username: { $regex: safePattern(search), $options: 'i' } },
+        { email: { $regex: safePattern(search), $options: 'i' } },
+        { name: { $regex: safePattern(search), $options: 'i' } }
       ];
     }
 
@@ -39,7 +40,7 @@ exports.getUsers = async function (req, res) {
     const skip = (pageNum - 1) * limitNum;
 
     const [users, total] = await Promise.all([
-      User.find(query).skip(skip).limit(limitNum).lean(),
+      User.find(query).select('-sessions').skip(skip).limit(limitNum).lean(),
       User.countDocuments(query)
     ]);
 
@@ -62,7 +63,7 @@ exports.getUser = async function (req, res) {
       return res.status(400).json({ message: "username is required!" });
     }
 
-    const user = await User.findOne({ username }).lean();
+    const user = await User.findOne({ username }).select('-sessions').lean();
     if (!user) {
       return res.status(404).json({ message: "User not found!" });
     }
@@ -106,7 +107,7 @@ exports.createUser = async function (req, res) {
     await newUser.save();
 
     // Never return password
-    const { password: _, ...safeUser } = newUser.toObject();
+    const { password: _, sessions: __, ...safeUser } = newUser.toObject();
 
     res.status(201).json({
       message: "User Created Successfully!",
@@ -150,7 +151,7 @@ exports.updateUser = async function (req, res) {
 
     await user.save();
 
-    const { password: _, ...safeUser } = user.toObject();
+    const { password: _, sessions: __, ...safeUser } = user.toObject();
 
     res.status(200).json({
       message: "User Updated Successfully",

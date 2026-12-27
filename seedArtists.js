@@ -77,7 +77,7 @@ async function seed() {
     await mongoose.connect(DB_URI);
     console.log('Connected to MongoDB.\n');
 
-    const password = await bcrypt.hash('Password@123', 12);
+    const password = await bcrypt.hash(process.env.SEED_PASSWORD || require('crypto').randomBytes(24).toString('hex'), 12);
 
     for (const artistData of artistsToSeed) {
       console.log(`Processing Artist: ${artistData.name}`);

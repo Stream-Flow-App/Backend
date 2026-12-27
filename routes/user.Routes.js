@@ -6,22 +6,11 @@ const {checkAuthenticated} = require('../middlewares/auth.Middleware');
 const { registerValidator, loginValidator, forgetPasswordValidator } = require('../validators/user.Validators');
 const { validateRequest } = require('../middlewares/validate');
 const upload = require('../middlewares/uploadProfileImg');
-const path = require('path');
-const jwtHelper = require('../utils/jwt');
-const User = require('../models/user.Model');
 const { optimizeImage } = require('../middlewares/imageOptimizer');
 
-//global routes
-router.get('/force-new-token', async (req, res) => {
-  const user = await User.findOne({ username: 'lzackriverl' }); // or however you find the user
-  const refreshToken = jwtHelper.generateRefreshToken(user);
-  res.cookie('refreshToken', refreshToken, {
-    httpOnly: true,
-    sameSite: 'Strict',
-    secure: false, // or true if using HTTPS
-  });
-  res.send({ message: 'New refresh token set!', refreshToken });
-});
+// Few tries for the routes that check or change a password
+const careful = require('express-rate-limit')({ windowMs: 15 * 60 * 1000, max: 20, message: { message: 'Too many tries. Please wait 15 minutes.' } });
+router.use(['/register', '/login', '/forget-password', '/reset-password', '/change-password'], careful);
 
 router.post('/register', upload.single('profileImg'), optimizeImage, registerValidator ,validateRequest ,authController.register);
 router.post('/login', loginValidator, validateRequest, authController.login);
@@ -29,10 +18,6 @@ router.post('/forget-password', forgetPasswordValidator, validateRequest, authCo
 router.post('/reset-password', authController.resetPassword);
 router.get('/logout', authController.logout);
 router.put('/change-password', checkAuthenticated, authController.changePassword);
-
-// router.get('/settings' , checkAuthenticated, (req,res) => {
-//   return res.sendFile(path.join(__dirname, '..', 'public', 'edit-profile.html'));
-// });
 
 router.get('/profile/data', checkAuthenticated, userController.showProfile);
 router.put('/profile', upload.single('profileImg'), checkAuthenticated, optimizeImage, userController.editProfile);

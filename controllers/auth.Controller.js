@@ -5,6 +5,7 @@ const jwt = require('../utils/jwt');
 const { sendEmail } = require("../utils/sendEmail");
 const cookieHelper = require('../utils/cookie');
 const { uploadToCloudinary } = require('../utils/cloudinary');
+const { canHear, safePattern, escapeHtml } = require('../utils/access');
 
 // Constants
 const HTTP_STATUS = {
@@ -29,7 +30,7 @@ const MESSAGES = {
   ACCOUNT_DEACTIVATED: "Account is deactivated!",
   INVALID_EMAIL: "Invalid Email",
   USER_NOT_FOUND: "User Not Found or Invalid Email",
-  RESET_LINK_SENT: "Reset link sent to email:",
+  RESET_LINK_SENT: "If this email has an account, a reset link is on its way.",
   TOKEN_PASSWORD_REQUIRED: "Token and new password are required!",
   PASSWORD_SAME: "New password must be different from the old password!",
   PASSWORD_RESET_SUCCESS: "Password reset successfully!",
@@ -84,12 +85,12 @@ const normalizeFilePath = (filePath) => {
 /**
  * Helper to transform populated lastPlayback into frontend-ready format
  */
-const formatLastPlayback = (lastPlayback) => {
-  if (!lastPlayback?.songId || typeof lastPlayback.songId !== 'object') return null;
+const formatLastPlayback = (lastPlayback, user) => {
+  if (!lastPlayback?.songId || typeof lastPlayback.songId !== 'object' || !canHear(lastPlayback.songId, user)) return null;
   const song = lastPlayback.songId;
 
   const formattedQueue = (lastPlayback.queue || []).map(qSong => {
-    if (!qSong || typeof qSong !== 'object') return null;
+    if (!qSong || typeof qSong !== 'object' || !canHear(qSong, user)) return null;
     return {
       _id: qSong._id,
       id: qSong._id,
@@ -102,6 +103,8 @@ const formatLastPlayback = (lastPlayback) => {
       category: qSong.category,
       duration: qSong.duration,
       uploadedBy: qSong.uploadedBy,
+      status: qSong.status,
+      isPrivate: qSong.isPrivate,
     };
   }).filter(Boolean);
 
@@ -120,6 +123,8 @@ const formatLastPlayback = (lastPlayback) => {
       category: song.category,
       duration: song.duration,
       uploadedBy: song.uploadedBy,
+      status: song.status,
+      isPrivate: song.isPrivate,
     }
   };
 };
@@ -135,7 +140,7 @@ const createUserData = (user) => ({
   role: user.role,
   profileImg: user.profileImg,
   createdAt: user.createdAt,
-  lastPlayback: formatLastPlayback(user.lastPlayback)
+  lastPlayback: formatLastPlayback(user.lastPlayback, user)
 });
 
 /**
@@ -184,7 +189,7 @@ const checkExistingAuth = async (accessToken, req) => {
     const decoded = jwt.verifyToken(accessToken, "access");
     const user = await User.findById(decoded.id).populate({
       path: 'lastPlayback.songId',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy',
+      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate',
       populate: {
         path: 'uploadedBy',
         model: 'User',
@@ -192,7 +197,7 @@ const checkExistingAuth = async (accessToken, req) => {
       }
     }).populate({
       path: 'lastPlayback.queue',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy'
+      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate'
     });
     
     if (!user || !user.isActive) {
@@ -307,10 +312,12 @@ exports.register = async (req, res) => {
     // If the system has songs where 'singer' matches this new username (ignoring spaces & case),
     // we assign those songs to this user and automatically promote them to an artist.
     const normalizedUsernameChars = trimmedUsername.toLowerCase().replace(/\s+/g, '').split('');
-    const regexPattern = '^\\s*' + normalizedUsernameChars.join('\\s*') + '\\s*$';
+    const regexPattern = '^\\s*' + normalizedUsernameChars.map(safePattern).join('\\s*') + '\\s*$';
     const singerRegex = new RegExp(regexPattern, 'i');
 
-    const matchingAudios = await Audio.find({ singer: singerRegex });
+    // Only songs the admins added for an artist. Nobody can take another person's uploads by picking a name.
+    const admins = await User.find({ role: 'admin' }).distinct('_id');
+    const matchingAudios = await Audio.find({ singer: singerRegex, uploadedBy: { $in: admins } });
     
     if (matchingAudios.length > 0) {
       newUser.role = 'artist'; // Auto-promote
@@ -383,7 +390,7 @@ exports.login = async (req, res) => {
       $or: [{ email: normalizedEmail }, { username: email.trim() }]
     }).select("+password").populate({
       path: 'lastPlayback.songId',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy',
+      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate',
       populate: {
         path: 'uploadedBy',
         model: 'User',
@@ -391,7 +398,7 @@ exports.login = async (req, res) => {
       }
     }).populate({
       path: 'lastPlayback.queue',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy'
+      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate'
     });
 
     // Validate user and password
@@ -451,24 +458,20 @@ exports.forgetPassword = async (req, res) => {
     // Find user by email or username
     const user = await User.findOne({
       $or: [{ username: normalizedEmail }, { email: normalizedEmail }]
-    }).select("+email");
+    }).select("+email +password");
 
-    if (!user || !user.email) {
-      return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
-    }
+    // The same answer whether the account exists or not, and the link goes only to its owner's inbox
+    const answer = createResponse(MESSAGES.RESET_LINK_SENT);
+    if (!user || !user.email) return res.status(HTTP_STATUS.OK).json(answer);
 
-    // Generate reset token and link
     const resetToken = jwt.generateResetToken(user);
-    const resetLink = `${process.env.BASE_URL || 'https://soundwave-api-n480.onrender.com'}/user/reset-password?resetToken=${resetToken}`;
-
-    // Set reset cookie
-    cookieHelper.setResetCookie(res, resetToken);
+    const resetLink = `${process.env.BASE_URL || 'https://streamflow-online.vercel.app'}/user/reset-password?resetToken=${resetToken}`;
 
     // Send email
     const emailTitle = "Reset Your Password";
     const emailHtml = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h1 style="color: #333;">Hello, ${user.name}!</h1>
+        <h1 style="color: #333;">Hello, ${escapeHtml(user.name)}!</h1>
         <p style="font-size: 16px;">You requested to reset your password.</p>
         <div style="text-align: center; margin: 30px 0;">
           <a href="${resetLink}" 
@@ -484,14 +487,7 @@ exports.forgetPassword = async (req, res) => {
 
     await sendEmail(user.email, emailTitle, emailHtml);
 
-    return res.status(HTTP_STATUS.OK).json(
-      createResponse(
-        `${MESSAGES.RESET_LINK_SENT} ${user.email}`,
-        1,
-        { token: resetToken },
-        { link: resetLink }
-      )
-    );
+    return res.status(HTTP_STATUS.OK).json(answer);
 
   } catch (error) {
     return handleError(res, HTTP_STATUS.INTERNAL_SERVER_ERROR, MESSAGES.INTERNAL_ERROR, error);
@@ -511,12 +507,12 @@ exports.resetPassword = async (req, res) => {
     }
 
     // Verify reset token
-    const decoded = jwt.verifyToken(token, 'reset');
-    
-    const user = await User.findById(decoded.id).select("+password");
+    const { id } = jwt.decode(token) || {};
+    const user = id && await User.findById(id).select("+password");
     if (!user) {
-      return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
+      return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.INVALID_TOKEN);
     }
+    jwt.verifyResetToken(token, user);
 
     // Check if new password is different from current
     if (await hash.comparePassword(password, user.password)) {
@@ -794,9 +790,13 @@ exports.changePassword = async (req, res) => {
       return res.status(400).json({ message: "Both old and new passwords are required." });
     }
 
-    const user = req.user; // populated by checkAuthenticated
+    // checkAuthenticated leaves the password out, so it is read again here
+    const user = req.user && await User.findById(req.user._id).select('+password');
     if (!user) {
       return res.status(401).json({ message: "Not authenticated!" });
+    }
+    if (String(newPassword).length < 8) {
+      return res.status(400).json({ message: "The new password needs at least 8 characters." });
     }
 
     // Verify old password
@@ -811,9 +811,8 @@ exports.changePassword = async (req, res) => {
     // Update password
     user.password = hashedPassword;
     
-    // Clear all sessions so they have to login again, or just keep current session?
-    // Let's keep current session but clear others to be secure, or just let them stay logged in.
-    // For now, just save.
+    // Other devices have to log in again
+    user.sessions = [];
     await user.save();
 
     return res.status(200).json({ message: "Password changed successfully." });

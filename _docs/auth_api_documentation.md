@@ -124,13 +124,12 @@ Initiates the password reset flow by generating a short-lived token and emailing
 | `email` | string | Yes | The email linked to the account. |
 
 #### Responses
-- `200 OK` - Reset link sent successfully.
-- `404 Not Found` - Email does not exist.
+- `200 OK` - Same answer whether or not an account uses this email. The link is only sent by email.
 
 ---
 
 ### 7. Reset Password
-Completes the password reset flow using a valid reset token.
+Completes the password reset flow using a valid reset token. Each link works once.
 
 - **URL:** `POST /api/users/reset-password`
 - **Content-Type:** `application/json`

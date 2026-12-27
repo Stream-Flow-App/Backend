@@ -2,6 +2,7 @@
   const fs = require('fs');
   const Audio = require('../models/audio.Model');
   const { uploadToCloudinary } = require('../utils/cloudinary');
+  const { canHear } = require('../utils/access');
 
   // === Upload Audio ===
   // === Upload Audio ===
@@ -249,7 +250,8 @@
   exports.streamAudio = async (req, res, next) => {
     try {
       const audio = await Audio.findById(req.params.id);
-      if (!audio) return res.status(404).json({ message: 'Audio not found.' });
+      // A hidden song answers like a missing one, so nobody can test which ids exist
+      if (!canHear(audio, req.user)) return res.status(404).json({ message: 'Audio not found.' });
 
       let relativePath = audio.audioUrl;
 

@@ -3,7 +3,7 @@ const User = require('./models/user.Model');
 
 async function test() {
   await mongoose.connect('mongodb://localhost:27017/stream_flow');
-  const user = await User.findOne({ email: 'zackriverdev@gmail.com' });
+  const user = await User.findOne({ email: process.env.TEST_EMAIL });
   console.log("User:", user);
   mongoose.disconnect();
 }

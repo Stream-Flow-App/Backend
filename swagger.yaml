@@ -98,9 +98,7 @@ paths:
                   format: email
       responses:
         '200':
-          description: Reset link sent
-        '404':
-          description: User not found
+          description: Same answer whether or not an account uses this email. The link is only sent by email.
 
   /users/reset-password:
     post:

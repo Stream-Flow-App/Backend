@@ -8,14 +8,16 @@ exports.generateAccessToken = function (user) {
   return generateToken(user, process.env.ACCESS_SECRET, '1h');
 }
 
+// The current password is part of the key, so a reset link works once: using it changes the key.
 exports.generateResetToken = function (user) {
-  return generateToken(user, process.env.RESET_SECRET, '10m');
+  return jwt.sign({ id: user._id }, process.env.RESET_SECRET + user.password, { expiresIn: '10m' });
 }
 
+exports.verifyResetToken = (token, user) => jwt.verify(token, process.env.RESET_SECRET + user.password);
+exports.decode = (token) => jwt.decode(token);
+
 exports.verifyToken = function (token , type) {
-  if(type === 'reset') {
-    return jwt.verify(token, process.env.RESET_SECRET);
-  } else if (type === 'access') {
+  if (type === 'access') {
     return jwt.verify(token, process.env.ACCESS_SECRET);
   } else if (type === 'refresh') {
     return jwt.verify(token, process.env.REFRESH_SECRET);

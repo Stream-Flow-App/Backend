@@ -1,6 +1,7 @@
 const User = require("../models/user.Model");
 const jwt = require('jsonwebtoken');
 const { uploadToCloudinary } = require('../utils/cloudinary');
+const { canHear, showTo, PUBLIC_PROFILE } = require('../utils/access');
 
 exports.getUser = async function (req, res) {
   try {
@@ -9,7 +10,7 @@ exports.getUser = async function (req, res) {
       return res.status(400).json({ message: "username is required!" });
     }
 
-    const user = await User.findOne({ username }).lean();
+    const user = await User.findOne({ username }).select(PUBLIC_PROFILE).lean();
     if (!user) {
       return res.status(404).json({ message: "User not found!" });
     }
@@ -42,7 +43,7 @@ exports.getPublicUser = async function (req, res) {
       .populate('owner', 'name username profileImg')
       .populate('audio');
 
-    res.status(200).json({ user, audios, albums });
+    res.status(200).json({ user, audios, albums: albums.map((a) => showTo(null, a)) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Internal Server Error" });
@@ -58,7 +59,7 @@ exports.showProfile = async function (req, res) {
     // Populate lastPlayback.songId and queue so frontend can resume
     const user = await User.findById(req.user._id).populate({
       path: 'lastPlayback.songId',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy',
+      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate',
       populate: {
         path: 'uploadedBy',
         model: 'User',
@@ -66,7 +67,7 @@ exports.showProfile = async function (req, res) {
       }
     }).populate({
       path: 'lastPlayback.queue',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy'
+      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate'
     });
 
     const safeProfileImg = 
@@ -84,11 +85,11 @@ exports.showProfile = async function (req, res) {
     };
 
     let lastPlayback = null;
-    if (user.lastPlayback?.songId && typeof user.lastPlayback.songId === 'object') {
+    if (user.lastPlayback?.songId && typeof user.lastPlayback.songId === 'object' && canHear(user.lastPlayback.songId, user)) {
       const song = user.lastPlayback.songId;
       
       const formattedQueue = (user.lastPlayback.queue || []).map(qSong => {
-        if (!qSong || typeof qSong !== 'object') return null;
+        if (!qSong || typeof qSong !== 'object' || !canHear(qSong, user)) return null;
         return {
           _id: qSong._id,
           id: qSong._id,
@@ -101,6 +102,8 @@ exports.showProfile = async function (req, res) {
           category: qSong.category,
           duration: qSong.duration,
           uploadedBy: qSong.uploadedBy,
+          status: qSong.status,
+          isPrivate: qSong.isPrivate,
         };
       }).filter(Boolean);
 
@@ -119,6 +122,8 @@ exports.showProfile = async function (req, res) {
           category: song.category,
           duration: song.duration,
           uploadedBy: song.uploadedBy,
+          status: song.status,
+          isPrivate: song.isPrivate,
         }
       };
     }
@@ -141,10 +146,6 @@ exports.showProfile = async function (req, res) {
 };
 
 exports.editProfile = async function (req, res) {
-  console.log('req.file:', req.file);
-  console.log('req.body:', req.body);
-  console.log('editProfile originalUrl:', req.originalUrl);
-
   const user = req.user;
 
   if (!user) {
@@ -167,7 +168,7 @@ exports.editProfile = async function (req, res) {
   await user.save();
 
   // Fetch fresh user data to return complete object
-  const updatedUser = await User.findById(user._id).select('-password').lean();
+  const updatedUser = await User.findById(user._id).select('-password -sessions').lean();
 
   res.status(200).json({
     message: 'Profile updated!',

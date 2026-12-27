@@ -1,6 +1,7 @@
 const PlaylistModel = require("../models/playlist.Model");
 const AudioModel = require("../models/audio.Model");
 const mongoose = require("mongoose");
+const { canHear, showTo } = require("../utils/access");
 
 // Create a new playlist
 const createPlaylist = async (req, res) => {
@@ -37,7 +38,7 @@ const createPlaylist = async (req, res) => {
       originalId: originalId || null
     });
 
-    res.status(201).json({ success: true, playlist });
+    res.status(201).json({ success: true, playlist: showTo(req.user, playlist) });
   } catch (error) {
     console.error("Error creating playlist:", error);
     res.status(500).json({ success: false, message: "Server error creating playlist" });
@@ -65,7 +66,7 @@ const getUserPlaylists = async (req, res) => {
       totalCount,
       totalPages: Math.ceil(totalCount / limit),
       currentPage: page,
-      playlists 
+      playlists: playlists.map((p) => showTo(req.user, p)) 
     });
   } catch (error) {
     console.error("Error fetching user playlists:", error);
@@ -89,7 +90,7 @@ const getPublicPlaylists = async (req, res) => {
       .limit(limit);
 
     const modifiedPlaylists = playlists.map(pl => {
-      const p = pl.toObject();
+      const p = showTo(null, pl);
       if (p.audio && p.audio.length > 0) {
         const lastSong = p.audio[p.audio.length - 1];
         p.cover = lastSong.coverImageUrl || p.cover;
@@ -137,7 +138,7 @@ const getPlaylistById = async (req, res) => {
       }
     }
 
-    res.status(200).json({ success: true, playlist });
+    res.status(200).json({ success: true, playlist: showTo(req.user, playlist) });
   } catch (error) {
     console.error("Error fetching playlist:", error);
     res.status(500).json({ success: false, message: "Server error fetching playlist" });
@@ -193,7 +194,7 @@ const updatePlaylist = async (req, res) => {
     // Return populated playlist
     const updatedPlaylist = await PlaylistModel.findById(id).populate('audio');
 
-    res.status(200).json({ success: true, playlist: updatedPlaylist });
+    res.status(200).json({ success: true, playlist: showTo(req.user, updatedPlaylist) });
   } catch (error) {
     console.error("Error updating playlist:", error);
     res.status(500).json({ success: false, message: "Server error updating playlist" });
@@ -252,7 +253,7 @@ const addSongToPlaylist = async (req, res) => {
 
     // Check if song exists
     const song = await AudioModel.findById(songId);
-    if (!song) {
+    if (!canHear(song, req.user)) {
       return res.status(404).json({ success: false, message: "Song not found" });
     }
 
@@ -272,7 +273,7 @@ const addSongToPlaylist = async (req, res) => {
 
     const updatedPlaylist = await PlaylistModel.findById(id).populate('audio');
 
-    res.status(200).json({ success: true, playlist: updatedPlaylist });
+    res.status(200).json({ success: true, playlist: showTo(req.user, updatedPlaylist) });
   } catch (error) {
     console.error("Error adding song to playlist:", error);
     res.status(500).json({ success: false, message: "Server error adding song to playlist" });
@@ -316,7 +317,7 @@ const removeSongFromPlaylist = async (req, res) => {
 
     const updatedPlaylist = await PlaylistModel.findById(id).populate('audio');
 
-    res.status(200).json({ success: true, playlist: updatedPlaylist });
+    res.status(200).json({ success: true, playlist: showTo(req.user, updatedPlaylist) });
   } catch (error) {
     console.error("Error removing song from playlist:", error);
     res.status(500).json({ success: false, message: "Server error removing song from playlist" });
@@ -357,7 +358,7 @@ const clonePlaylist = async (req, res) => {
 
     const populatedPlaylist = await PlaylistModel.findById(newPlaylist._id).populate('audio');
 
-    res.status(201).json({ success: true, playlist: populatedPlaylist });
+    res.status(201).json({ success: true, playlist: showTo(req.user, populatedPlaylist) });
   } catch (error) {
     console.error("Error cloning playlist:", error);
     res.status(500).json({ success: false, message: "Server error cloning playlist" });

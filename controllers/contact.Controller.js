@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { escapeHtml } = require('../utils/access');
 
 const sendContactEmail = async (req, res) => {
   try {
@@ -19,19 +20,19 @@ const sendContactEmail = async (req, res) => {
 
     // Setup email data
     const mailOptions = {
-      from: `"${name}" <${email}>`, // sender address
+      from: process.env.EMAIL_USER,
       to: process.env.EMAIL_USER, // receiver address (sending to yourself)
       replyTo: email,
       subject: `StreamFlow Contact: ${subject}`,
       text: `Name: ${name}\nEmail: ${email}\n\nMessage:\n${message}`,
       html: `
         <h3>New Contact Form Submission</h3>
-        <p><strong>Name:</strong> ${name}</p>
-        <p><strong>Email:</strong> ${email}</p>
-        <p><strong>Subject:</strong> ${subject}</p>
+        <p><strong>Name:</strong> ${escapeHtml(name)}</p>
+        <p><strong>Email:</strong> ${escapeHtml(email)}</p>
+        <p><strong>Subject:</strong> ${escapeHtml(subject)}</p>
         <br/>
         <h4>Message:</h4>
-        <p>${message.replace(/\n/g, '<br/>')}</p>
+        <p>${escapeHtml(message).replace(/\n/g, '<br/>')}</p>
       `,
     };
 

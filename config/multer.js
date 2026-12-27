@@ -16,6 +16,10 @@ const storage = multer.diskStorage({
       ext = '.jpg';
     }
 
+    if (file.fieldname === 'audio' && !['.mp3', '.m4a', '.aac', '.wav', '.ogg', '.flac', '.webm'].includes(ext)) {
+      return cb(new Error('Only audio files allowed!'));
+    }
+
     cb(null, `${req.uploadBaseName}${ext}`);
   }
 });

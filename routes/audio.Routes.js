@@ -3,7 +3,7 @@ const router = express.Router();
 const path = require('path');
 const upload = require("../config/multer");
 const { optimizeImage } = require('../middlewares/imageOptimizer');
-const { checkAuthenticated } = require("../middlewares/auth.Middleware");
+const { checkAuthenticated, checkOptionalAuthenticated } = require("../middlewares/auth.Middleware");
 const validateObjectId = require("../middlewares/validateObjectId");
 
 const {
@@ -47,7 +47,7 @@ router.get("/category/:category/search", (req, res, next) => {
 });
 router.get("/song/", getPublicAudios);
 router.get("/mine", checkAuthenticated, getMyAudios);
-router.get("/stream/:id", streamAudio);
+router.get("/stream/:id", validateObjectId, checkOptionalAuthenticated, streamAudio);
 router.post("/:id/listen", incrementListenTimes);
 router.put("/:id", checkAuthenticated, validateObjectId, upload.fields([{ name: "cover", maxCount: 1 }]), optimizeImage, updateAudio);
 router.delete("/:id", checkAuthenticated, validateObjectId, deleteAudio);

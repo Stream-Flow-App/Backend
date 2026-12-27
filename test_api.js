@@ -4,8 +4,8 @@ async function test() {
   try {
     // login
     const loginRes = await axios.post('http://localhost:5000/api/users/login', {
-      email: 'zack@streamflow.com',
-      password: 'password123'
+      email: process.env.TEST_EMAIL,
+      password: process.env.TEST_PASSWORD
     });
     
     const token = loginRes.data.token;

@@ -29,6 +29,8 @@ const albumRoutes = require("./routes/album.Routes.js");
 connectDB();
 
 const app = express();
+// The host puts one proxy in front. Without this, every visitor shares one address and one rate limit.
+app.set("trust proxy", 1);
 const swaggerDocument = YAML.load(path.join(__dirname, "swagger.yaml"));
 
 // CORS Configuration - FIXED
@@ -94,7 +96,8 @@ app.use(cookieParser());
 
 // Static assets first
 app.use(express.static(path.join(__dirname, "public")));
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+// Songs go through /audios/stream, which checks who is asking. Only pictures are served from here.
+app.use("/uploads", (req, res, next) => (/\.(jpe?g|png|webp|gif|avif)$/i.test(req.path) ? next() : res.status(404).end()), express.static(path.join(__dirname, "uploads")));
 
 // Documentation markdown route
 app.get("/", (req, res) => {

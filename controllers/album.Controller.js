@@ -2,6 +2,7 @@ const AlbumModel = require("../models/album.Model");
 const AudioModel = require("../models/audio.Model");
 const PlaylistModel = require("../models/playlist.Model");
 const mongoose = require("mongoose");
+const { canHear, showTo } = require("../utils/access");
 const { uploadToCloudinary } = require('../utils/cloudinary');
 
 // Create a new album
@@ -42,7 +43,7 @@ const createAlbum = async (req, res) => {
       owner: userId
     });
 
-    res.status(201).json({ success: true, album });
+    res.status(201).json({ success: true, album: showTo(req.user, album) });
   } catch (error) {
     console.error("Error creating album:", error);
     res.status(500).json({ success: false, message: "Server error creating album" });
@@ -58,7 +59,7 @@ const getUserAlbums = async (req, res) => {
       .populate('audio')
       .populate('owner', 'name email username profileImg');
     console.log("getUserAlbums called for user", userId, "found", albums.length, "albums");
-    res.status(200).json({ success: true, albums });
+    res.status(200).json({ success: true, albums: albums.map((a) => showTo(req.user, a)) });
   } catch (error) {
     console.error("Error fetching user albums:", error);
     res.status(500).json({ success: false, message: "Server error fetching albums" });
@@ -74,7 +75,7 @@ const getPublicAlbums = async (req, res) => {
       .sort({ createdAt: -1 });
 
     const modifiedAlbums = albums.map(pl => {
-      const p = pl.toObject();
+      const p = showTo(null, pl);
       if (p.audio && p.audio.length > 0) {
         const lastSong = p.audio[p.audio.length - 1];
         p.cover = lastSong.coverImageUrl || p.cover;
@@ -115,7 +116,7 @@ const getAlbumById = async (req, res) => {
       }
     }
 
-    res.status(200).json({ success: true, album });
+    res.status(200).json({ success: true, album: showTo(req.user, album) });
   } catch (error) {
     console.error("Error fetching album:", error);
     res.status(500).json({ success: false, message: "Server error fetching album" });
@@ -192,7 +193,7 @@ const updateAlbum = async (req, res) => {
     // Return populated album
     const updatedAlbum = await AlbumModel.findById(id).populate('audio');
 
-    res.status(200).json({ success: true, album: updatedAlbum });
+    res.status(200).json({ success: true, album: showTo(req.user, updatedAlbum) });
   } catch (error) {
     console.error("Error updating album:", error);
     res.status(500).json({ success: false, message: "Server error updating album" });
@@ -251,7 +252,7 @@ const addSongToAlbum = async (req, res) => {
 
     // Check if song exists
     const song = await AudioModel.findById(songId);
-    if (!song) {
+    if (!canHear(song, req.user)) {
       return res.status(404).json({ success: false, message: "Song not found" });
     }
 
@@ -271,7 +272,7 @@ const addSongToAlbum = async (req, res) => {
 
     const updatedAlbum = await AlbumModel.findById(id).populate('audio');
 
-    res.status(200).json({ success: true, album: updatedAlbum });
+    res.status(200).json({ success: true, album: showTo(req.user, updatedAlbum) });
   } catch (error) {
     console.error("Error adding song to album:", error);
     res.status(500).json({ success: false, message: "Server error adding song to album" });
@@ -315,7 +316,7 @@ const removeSongFromAlbum = async (req, res) => {
 
     const updatedAlbum = await AlbumModel.findById(id).populate('audio');
 
-    res.status(200).json({ success: true, album: updatedAlbum });
+    res.status(200).json({ success: true, album: showTo(req.user, updatedAlbum) });
   } catch (error) {
     console.error("Error removing song from album:", error);
     res.status(500).json({ success: false, message: "Server error removing song from album" });
@@ -356,7 +357,7 @@ const cloneAlbum = async (req, res) => {
 
     const populatedAlbum = await AlbumModel.findById(newAlbum._id).populate('audio');
 
-    res.status(201).json({ success: true, album: populatedAlbum });
+    res.status(201).json({ success: true, album: showTo(req.user, populatedAlbum) });
   } catch (error) {
     console.error("Error cloning album:", error);
     res.status(500).json({ success: false, message: "Server error cloning album" });

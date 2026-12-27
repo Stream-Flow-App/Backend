@@ -15,7 +15,7 @@ async function seedDavidGuetta() {
 
     const email = 'david.guetta@streamflow.com';
     const username = 'davidguetta';
-    const password = 'davidguetta123';
+    const password = process.env.SEED_PASSWORD || require('crypto').randomBytes(24).toString('hex');
     
     let user = await User.findOne({ username });
     if (user) {
