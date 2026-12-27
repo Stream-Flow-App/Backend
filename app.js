@@ -89,6 +89,9 @@ const limiter = rateLimit({
 });
 app.use("/api/", limiter);
 
+// Smaller answers for lists. Audio is already compressed, so it is skipped by type.
+app.use(require('compression')());
+
 // Middleware
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

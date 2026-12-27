@@ -72,7 +72,7 @@ const audioSchema = new mongoose.Schema({
   }
 });
 // Add indexing for faster queries
-audioSchema.index({ status: 1, isPrivate: 1 });
+audioSchema.index({ status: 1, isPrivate: 1, createdAt: -1 });
 audioSchema.index({ title: 'text', singer: 'text', genre: 'text' });
 
 const Audio = mongoose.model("Audio", audioSchema);

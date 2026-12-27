@@ -2,7 +2,11 @@
   const fs = require('fs');
   const Audio = require('../models/audio.Model');
   const { uploadToCloudinary } = require('../utils/cloudinary');
-  const { canHear } = require('../utils/access');
+  const { canHear, safePattern } = require('../utils/access');
+  const { pageOf, remember } = require('../utils/query');
+
+  // Only the fields the player and the lists use.
+  const LIST = 'title singer genre category duration audioUrl coverImageUrl uploadedBy createdAt listenTimes status isPrivate';
 
   // === Upload Audio ===
   // === Upload Audio ===
@@ -71,28 +75,30 @@
   // === Get Public Audios ===
   exports.getPublicAudios = async (req, res, next) => {
     try {
-      const page = parseInt(req.query.page, 10) || 1;
-      const limit = parseInt(req.query.limit, 10) || 50;
-      const skip = (page - 1) * limit;
+      const { page, limit, skip } = pageOf(req.query, 50);
 
       const query = { isPrivate: false, status: 'approved' };
       
       if (req.query.genre && req.query.genre !== 'all') {
-        query.genre = new RegExp(`^${req.query.genre}$`, 'i');
+        query.genre = new RegExp(`^${safePattern(req.query.genre)}$`, 'i');
       }
       if (req.query.category && req.query.category !== 'all') {
-        query.category = new RegExp(`^${req.query.category}$`, 'i');
+        query.category = new RegExp(`^${safePattern(req.query.category)}$`, 'i');
       }
       if (req.query.artist && req.query.artist !== 'all') {
-        query.singer = new RegExp(`^${req.query.artist}$`, 'i');
+        query.singer = new RegExp(`^${safePattern(req.query.artist)}$`, 'i');
       }
 
-      const totalCount = await Audio.countDocuments(query);
-      const audios = await Audio.find(query)
-        .populate('uploadedBy', 'name username profileImg')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit);
+      const [totalCount, audios] = await Promise.all([
+        Audio.countDocuments(query),
+        Audio.find(query)
+          .select(LIST)
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .populate('uploadedBy', 'name username profileImg')
+          .lean(),
+      ]);
 
       res.json({ 
         count: audios.length, 
@@ -119,9 +125,7 @@
   // === Get My Audios ===
   exports.getMyAudios = async (req, res, next) => {
     try {
-      const page = parseInt(req.query.page, 10) || 1;
-      const limit = parseInt(req.query.limit, 10) || 20;
-      const skip = (page - 1) * limit;
+      const { page, limit, skip } = pageOf(req.query, 20);
 
       const totalCount = await Audio.countDocuments({ uploadedBy: req.user._id });
       const audios = await Audio.find({ uploadedBy: req.user._id })
@@ -146,16 +150,14 @@
   exports.searchAudios = async (req, res, next) => {
     try {
       const query = req.query.q;
-      const page = parseInt(req.query.page, 10) || 1;
-      const limit = parseInt(req.query.limit, 10) || 50;
-      const skip = (page - 1) * limit;
+      const { page, limit, skip } = pageOf(req.query, 50);
       
       if (!query || query.trim() === "") {
         return res.status(200).json({ audios: [], playlists: [] });
       }
 
       // Safe regex matching for playlists and users, while Audios use text index
-      const regex = new RegExp(query, 'i');
+      const regex = new RegExp(safePattern(query), 'i');
 
       // Optimized native Text Search using the compound text index
       const searchCriteria = {
@@ -165,68 +167,44 @@
       };
 
       if (req.query.genre && req.query.genre !== 'all') {
-        searchCriteria.genre = new RegExp(`^${req.query.genre}$`, 'i');
+        searchCriteria.genre = new RegExp(`^${safePattern(req.query.genre)}$`, 'i');
       }
       if (req.query.category && req.query.category !== 'all') {
-        searchCriteria.category = new RegExp(`^${req.query.category}$`, 'i');
+        searchCriteria.category = new RegExp(`^${safePattern(req.query.category)}$`, 'i');
       }
       if (req.query.artist && req.query.artist !== 'all') {
-        searchCriteria.singer = new RegExp(`^${req.query.artist}$`, 'i');
+        searchCriteria.singer = new RegExp(`^${safePattern(req.query.artist)}$`, 'i');
       }
 
-      const totalAudios = await Audio.countDocuments(searchCriteria);
-      const audios = await Audio.find(searchCriteria)
-        .populate('uploadedBy', 'name username profileImg')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit);
-
-      // Search Playlists unified
       const Playlist = require('../models/playlist.Model');
-      const playlistCriteria = {
-        isPublic: true,
-        status: 'approved',
-        name: { $regex: regex }
-      };
-
-      const totalPlaylists = await Playlist.countDocuments(playlistCriteria);
-      const playlists = await Playlist.find(playlistCriteria)
-        .populate('owner', 'name username profileImg')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit);
-
-      // Search Users (Artists/Profiles)
       const User = require('../models/user.Model');
-      const userCriteria = {
-        $or: [
-          { name: { $regex: regex } },
-          { username: { $regex: regex } }
-        ],
-        isActive: true,
-        role: 'artist'
-      };
-
-      const totalUsers = await User.countDocuments(userCriteria);
-      const users = await User.find(userCriteria)
-        .select('name username profileImg')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit);
-
-      // Search Albums
       const Album = require('../models/album.Model');
-      const albumCriteria = {
-        isPublic: true,
-        status: 'approved',
-        name: { $regex: regex }
+      const playlistCriteria = { isPublic: true, status: 'approved', name: regex };
+      const albumCriteria = { isPublic: true, status: 'approved', name: regex };
+      const userCriteria = { $or: [{ name: regex }, { username: regex }], isActive: true, role: 'artist' };
+
+      // One pass per collection gives both the total and the page.
+      const search = async (Model, criteria, fields, owner) => {
+        const [r] = await Model.aggregate([
+          { $match: criteria },
+          { $project: Object.fromEntries(fields.split(' ').map((f) => [f, 1])) },
+          { $facet: { total: [{ $count: 'n' }], page: [{ $sort: { createdAt: -1 } }, { $skip: skip }, { $limit: limit }] } },
+        ]);
+        const items = owner ? await Model.populate(r.page, { path: owner, select: 'name username profileImg', options: { lean: true } }) : r.page;
+        return { total: r.total[0]?.n ?? 0, items };
       };
-      const totalAlbums = await Album.countDocuments(albumCriteria);
-      const albums = await Album.find(albumCriteria)
-        .populate('owner', 'name username profileImg')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit);
+      const LISTS = 'name owner cover coverImageUrl audio songs description isPublic isAlbum status createdAt updatedAt';
+
+      const [songs, lists, people, records] = await remember(JSON.stringify([searchCriteria.$text, req.query.genre, req.query.category, req.query.artist, page, limit]), () => Promise.all([
+        search(Audio, searchCriteria, LIST, 'uploadedBy'),
+        search(Playlist, playlistCriteria, LISTS, 'owner'),
+        search(User, userCriteria, 'name username profileImg createdAt'),
+        search(Album, albumCriteria, LISTS, 'owner'),
+      ]));
+      const { items: audios, total: totalAudios } = songs;
+      const { items: playlists, total: totalPlaylists } = lists;
+      const { items: users, total: totalUsers } = people;
+      const { items: albums, total: totalAlbums } = records;
 
       res.status(200).json({
         audios,
@@ -390,9 +368,7 @@
   // === Admin Get Pending Audios ===
   exports.getPendingAudios = async (req, res, next) => {
     try {
-      const page = parseInt(req.query.page, 10) || 1;
-      const limit = parseInt(req.query.limit, 10) || 50;
-      const skip = (page - 1) * limit;
+      const { page, limit, skip } = pageOf(req.query, 50);
 
       const audios = await Audio.find({ status: 'pending' })
         .populate('uploadedBy', 'name email')
