@@ -4,12 +4,14 @@ const adminController = require('../controllers/admin.Controller')
 const audioController = require('../controllers/audio.Controller');
 const albumController = require('../controllers/album.Controller');
 const {checkAuthenticated , authorizeRoles} = require('../middlewares/auth.Middleware');
+const { optionalPasswordValidator } = require('../validators/user.Validators');
+const { validateRequest } = require('../middlewares/validate');
 
 // admin user routes
-router.post('/admin/user' , checkAuthenticated, authorizeRoles('admin'), adminController.createUser);
+router.post('/admin/user' , checkAuthenticated, authorizeRoles('admin'), optionalPasswordValidator, validateRequest, adminController.createUser);
 router.get('/admin/users' , checkAuthenticated, authorizeRoles('admin', 'moderator'), adminController.getUsers);
 router.get('/admin/users/:username' , checkAuthenticated, authorizeRoles('admin', 'moderator'), adminController.getUser);
-router.put('/admin/users/:username' , checkAuthenticated, authorizeRoles('admin'), adminController.updateUser);
+router.put('/admin/users/:username' , checkAuthenticated, authorizeRoles('admin'), optionalPasswordValidator, validateRequest, adminController.updateUser);
 router.delete('/admin/users/:username' , checkAuthenticated, authorizeRoles('admin', 'moderator'), adminController.deactivateUser);
 router.put('/admin/users/:username/ban', checkAuthenticated, authorizeRoles('admin', 'moderator'), adminController.updateUserBan);
 router.put('/admin/users/:username/role', checkAuthenticated, authorizeRoles('admin'), adminController.updateUserRole);

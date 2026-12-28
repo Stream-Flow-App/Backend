@@ -110,13 +110,13 @@ paths:
           application/json:
             schema:
               type: object
-              required: [token, password]
+              required: [resetToken, password]
               properties:
-                token:
+                resetToken:
                   type: string
                 password:
                   type: string
-                  minLength: 6
+                  minLength: 8
       responses:
         '200':
           description: Password reset successful
@@ -142,7 +142,7 @@ paths:
                   type: string
                 newPassword:
                   type: string
-                  minLength: 6
+                  minLength: 8
       responses:
         '200':
           description: Password changed successfully
@@ -150,6 +150,45 @@ paths:
           description: Incorrect current password
         '401':
           description: Not authenticated
+
+  /users/sessions:
+    get:
+      tags: [Auth]
+      summary: The devices where I am signed in
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: The sessions, with isCurrent on the one asking
+    delete:
+      tags: [Auth]
+      summary: Sign out every other device
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: How many were signed out
+
+  /users/sessions/{sessionId}:
+    delete:
+      tags: [Auth]
+      summary: Sign out one device
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Signed out
+        '404':
+          description: Not one of my sessions
 
   /users/logout:
     get:
@@ -665,7 +704,7 @@ components:
           format: email
         password:
           type: string
-          minLength: 6
+          minLength: 8
         profileImg:
           type: string
           format: binary

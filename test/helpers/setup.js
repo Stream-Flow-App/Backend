@@ -45,7 +45,6 @@ async function start() {
     MONGO_URI: mongo.getUri('streamflow-test'),
     COPY_FROM_MONGO: '',
     ACCESS_SECRET: 'test-access-secret',
-    REFRESH_SECRET: 'test-refresh-secret',
     RESET_SECRET: 'test-reset-secret',
     BASE_URL: 'http://localhost:5173',
     ADMIN_EMAIL: '',
@@ -53,7 +52,10 @@ async function start() {
   });
 
   // These two are replaced before the controllers load, so they pick up the test versions.
-  require('../../utils/sendEmail').sendEmail = async (to, subject, html) => { outbox.push({ to, subject, html }); };
+  require('../../utils/sendEmail').sendEmail = async (to, subject, html) => {
+    if (outbox.trouble) return outbox.trouble();
+    outbox.push({ to, subject, html });
+  };
   require('../../utils/cloudinary').uploadToCloudinary = async (file) => {
     fs.rmSync(file, { force: true });
     return 'https://files.test/upload';

@@ -3,7 +3,7 @@ const router = express.Router();
 const userController = require('../controllers/user.Controller')
 const authController = require('../controllers/auth.Controller');
 const {checkAuthenticated} = require('../middlewares/auth.Middleware');
-const { registerValidator, loginValidator, forgetPasswordValidator } = require('../validators/user.Validators');
+const { registerValidator, loginValidator, forgetPasswordValidator, resetPasswordValidator, changePasswordValidator } = require('../validators/user.Validators');
 const { validateRequest } = require('../middlewares/validate');
 const upload = require('../middlewares/uploadProfileImg');
 const { optimizeImage } = require('../middlewares/imageOptimizer');
@@ -15,9 +15,14 @@ router.use(['/register', '/login', '/forget-password', '/reset-password', '/chan
 router.post('/register', upload.single('profileImg'), optimizeImage, registerValidator ,validateRequest ,authController.register);
 router.post('/login', loginValidator, validateRequest, authController.login);
 router.post('/forget-password', forgetPasswordValidator, validateRequest, authController.forgetPassword);
-router.post('/reset-password', authController.resetPassword);
+router.post('/reset-password', resetPasswordValidator, validateRequest, authController.resetPassword);
 router.get('/logout', authController.logout);
-router.put('/change-password', checkAuthenticated, authController.changePassword);
+router.put('/change-password', checkAuthenticated, changePasswordValidator, validateRequest, authController.changePassword);
+
+// the devices this person is signed in on
+router.get('/sessions', checkAuthenticated, authController.getActiveSessions);
+router.delete('/sessions', checkAuthenticated, authController.logoutOtherDevices);
+router.delete('/sessions/:sessionId', checkAuthenticated, authController.logoutDevice);
 
 router.get('/profile/data', checkAuthenticated, userController.showProfile);
 router.put('/profile', upload.single('profileImg'), checkAuthenticated, optimizeImage, userController.editProfile);

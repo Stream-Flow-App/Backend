@@ -1,3 +1,4 @@
+const { normalizeEmail } = require('validator');
 const { db, tx } = require('../config/postgres');
 const { USER, setters, contains } = require('./fields');
 
@@ -6,6 +7,9 @@ const COLUMNS = {
   isActive: 'is_active', bannedUntil: 'banned_until', lastLogin: 'last_login',
 };
 const low = (text) => String(text ?? '').trim().toLowerCase();
+/** One way to write each address. john.doe@gmail.com and johndoe@gmail.com are the same inbox. */
+const mailbox = (email) => normalizeEmail(low(email)) || low(email);
+exports.mailbox = mailbox;
 
 // The email and the password are only read where they are needed.
 const one = async (where, values, secrets) => {
@@ -15,16 +19,18 @@ const one = async (where, values, secrets) => {
 
 exports.byId = (id, { secrets } = {}) => one('u.id = $1', [String(id)], secrets);
 exports.byUsername = (username) => one('u.username = $1', [low(username)]);
-exports.byEmail = (email) => one('u.email = $1', [low(email)]);
-/** Finds the account by its email or its username. */
-exports.byLogin = (text) => one('u.email = $1 OR u.username = $1', [low(text)], true);
+/** Only by email: a username may look like somebody else's email. Old accounts can have theirs stored as it was typed. */
+exports.byEmail = (email, { secrets } = {}) => one('u.email IN ($1, $2) ORDER BY u.email = $1 DESC', [low(email), mailbox(email)], secrets);
+/** The person, unless the session of their token has ended. Tokens from before sessions had an id carry none. */
+exports.bySession = (id, sessionId) => one(
+  'u.id = $1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM sessions s WHERE s.id = $2 AND s.user_id = u.id AND s.expires > now()))', [String(id), sessionId ?? null]);
 
 exports.create = async ({ name, username, email, password, phone, profileImg, role }) => {
   const { rows } = await db.query(
     `INSERT INTO users AS u (name, username, email, password, phone, profile_img, role)
      VALUES ($1, $2, $3, $4, COALESCE($5, 'No Phone Number'), COALESCE($6, 'No Profile Picture'), COALESCE($7, 'user'))
      RETURNING ${USER}, u.email`,
-    [String(name).trim(), low(username), low(email), password, phone, profileImg, role],
+    [String(name).trim(), low(username), mailbox(email), password, phone, profileImg, role],
   );
   return rows[0];
 };

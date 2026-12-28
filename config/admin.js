@@ -33,7 +33,7 @@ module.exports = async function secureAdmin() {
 
   for (const admin of admins) {
     const published = await isPublished(admin.password);
-    const main = process.env.ADMIN_EMAIL ? admin.email === process.env.ADMIN_EMAIL.toLowerCase() : admin.username === 'admin';
+    const main = process.env.ADMIN_EMAIL ? User.mailbox(admin.email) === User.mailbox(process.env.ADMIN_EMAIL) : admin.username === 'admin';
     if (!published && !(wanted && main)) continue;
     if (wanted && main && await hash.comparePassword(wanted, admin.password)) continue;
     await User.setPassword(admin._id, await hash.hashPassword(wanted && main ? wanted : crypto.randomBytes(32).toString('hex')));

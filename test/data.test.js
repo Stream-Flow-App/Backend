@@ -116,7 +116,7 @@ test('the copy from MongoDB keeps ids, order and links, and leaves out what poin
   assert.deepEqual(await songsOf('album_songs', 'album_id', String(album)), [String(b), String(a)]);
   const { rows: [playlist] } = await db.query('SELECT source_album_id FROM playlists WHERE id = $1', [String(copy)]);
   assert.equal(playlist.source_album_id, String(album));
-  const user = await require('../models/user.Model').byLogin('old@example.com');
+  const user = await require('../models/user.Model').byEmail('old@example.com', { secrets: true });
   assert.equal(user._id, String(owner));
   assert.equal(user.tokenVersion, 3);
   const session = visitor(user);

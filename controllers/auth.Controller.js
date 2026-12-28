@@ -5,7 +5,8 @@ const jwt = require('../utils/jwt');
 const { sendEmail } = require("../utils/sendEmail");
 const cookieHelper = require('../utils/cookie');
 const { uploadToCloudinary } = require('../utils/cloudinary');
-const { escapeHtml } = require('../utils/access');
+const { escapeHtml, isSuspended } = require('../utils/access');
+const signIn = require('../utils/signIn');
 const { lastPlayback } = require('../utils/playback');
 const { isTaken } = require('../config/postgres');
 
@@ -14,7 +15,6 @@ const HTTP_STATUS = {
   OK: 200,
   CREATED: 201,
   BAD_REQUEST: 400,
-  UNAUTHORIZED: 401,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
   INTERNAL_SERVER_ERROR: 500
@@ -25,21 +25,17 @@ const MESSAGES = {
   EMAIL_IN_USE: "Email already in use!",
   USERNAME_IN_USE: "Username already in use!",
   USER_CREATED: "User Created Successfully!",
-  ALREADY_LOGGED_IN: "Already logged in.",
   LOGGED_IN_SUCCESS: "Logged In successfully.",
-  INVALID_CREDENTIALS: "Email or Username and Password are required!",
-  WRONG_CREDENTIALS: "Wrong Email / Username or Password!",
+  INVALID_CREDENTIALS: "Email and password are required!",
+  WRONG_CREDENTIALS: "Wrong email or password!",
   ACCOUNT_DEACTIVATED: "Account is deactivated!",
+  ACCOUNT_SUSPENDED: "Your account has been suspended.",
   INVALID_EMAIL: "Invalid Email",
-  USER_NOT_FOUND: "User Not Found or Invalid Email",
   RESET_LINK_SENT: "If this email has an account, a reset link is on its way.",
   TOKEN_PASSWORD_REQUIRED: "Token and new password are required!",
   PASSWORD_SAME: "New password must be different from the old password!",
   PASSWORD_RESET_SUCCESS: "Password reset successfully!",
   INVALID_TOKEN: "Invalid or expired token!",
-  NO_ACCESS_TOKEN: "No access token found!",
-  ACCESS_TOKEN_REFRESHED: "Access token refreshed successfully.",
-  INVALID_ACCESS_TOKEN: "Invalid or expired access token!",
   LOGGED_OUT: "Logged out successfully.",
   LOGOUT_ERROR: "Something went wrong while logging out.",
   INTERNAL_ERROR: "Internal Server Error"
@@ -75,7 +71,7 @@ const normalizeEmail = (email) => email?.toLowerCase().trim();
  */
 const createUserData = async (user) => ({
   id: user._id,
-  name: user.username,
+  name: user.name,
   username: user.username,
   email: user.email,
   role: user.role,
@@ -84,71 +80,8 @@ const createUserData = async (user) => ({
   lastPlayback: await lastPlayback(user)
 });
 
-/**
- * Helper function to extract device information from request
- */
-const getDeviceInfo = (req) => {
-  const userAgent = req.headers['user-agent'] || '';
-  const ip = req.ip || req.connection.remoteAddress || req.socket.remoteAddress || '';
-  
-  // Simple device detection (you might want to use a library like 'ua-parser-js' for better detection)
-  let device = 'Unknown';
-  let os = 'Unknown';
-  let browser = 'Unknown';
-
-  if (userAgent.includes('Mobile') || userAgent.includes('Android') || userAgent.includes('iPhone')) {
-    device = 'Mobile';
-  } else if (userAgent.includes('Tablet') || userAgent.includes('iPad')) {
-    device = 'Tablet';
-  } else {
-    device = 'Desktop';
-  }
-
-  if (userAgent.includes('Windows')) os = 'Windows';
-  else if (userAgent.includes('Mac')) os = 'macOS';
-  else if (userAgent.includes('Linux')) os = 'Linux';
-  else if (userAgent.includes('Android')) os = 'Android';
-  else if (userAgent.includes('iOS')) os = 'iOS';
-
-  if (userAgent.includes('Chrome')) browser = 'Chrome';
-  else if (userAgent.includes('Firefox')) browser = 'Firefox';
-  else if (userAgent.includes('Safari')) browser = 'Safari';
-  else if (userAgent.includes('Edge')) browser = 'Edge';
-
-  return { device, os, browser, ip };
-};
-
-/**
- * Helper function to check if user is already logged in on this device
- */
-const checkExistingAuth = async (accessToken, req) => {
-  if (!accessToken) {
-    return { isLoggedIn: false };
-  }
-
-  try {
-    const decoded = jwt.verifyToken(accessToken, "access");
-    const user = await User.byId(decoded.id);
-
-    if (!user || !user.isActive || !jwt.isCurrent(decoded, user)) {
-      return { isLoggedIn: false };
-    }
-
-    const deviceInfo = getDeviceInfo(req);
-    
-    // Check if there's an active session for this device
-    const activeSession = await Session.forDevice(user._id, deviceInfo);
-
-    if (activeSession) {
-      return { isLoggedIn: true, user, sessionId: activeSession._id };
-    }
-
-    return { isLoggedIn: false };
-  } catch (error) {
-    console.error("Access token verification failed:", error.message);
-    return { isLoggedIn: false };
-  }
-};
+// Checked when the email has no account, so that answer takes as long as a wrong password
+const noAccount = hash.hashPassword(require('node:crypto').randomBytes(16).toString('hex'));
 
 /**
  * Register a new user
@@ -193,15 +126,8 @@ exports.register = async (req, res) => {
     // A name proves nothing, so songs and the artist role are only given by the staff.
     const newUser = await User.create({ name: trimmedUsername, username: trimmedUsername, email: normalizedEmail, password: hashedPassword, profileImg });
 
-    const accessToken = jwt.generateAccessToken(newUser);
-    const refreshToken = jwt.generateRefreshToken(newUser);
+    const accessToken = await signIn(req, res, newUser, true);
 
-    // Get device info and create session
-    await Session.save(newUser._id, refreshToken, getDeviceInfo(req));
-
-    // Set only access token in cookies (refresh token is stored in DB)
-    cookieHelper.setAccessTokenCookie(res, accessToken);
-    
     return res.status(HTTP_STATUS.CREATED).json(
       createResponse(
         MESSAGES.USER_CREATED,
@@ -225,18 +151,6 @@ exports.register = async (req, res) => {
  */
 exports.login = async (req, res) => {
   try {
-    const { accessToken } = req.cookies || {};
-    
-    // Check if user is already authenticated on this device
-    const authCheck = await checkExistingAuth(accessToken, req);
-    if (authCheck.isLoggedIn) {
-      return res.status(HTTP_STATUS.OK).json({ 
-        message: MESSAGES.ALREADY_LOGGED_IN, 
-        loggedIn: true,
-        data: await createUserData(authCheck.user)
-      });
-    }
-
     const { email, password } = req.body;
     const remember = req.body.remember === "on" || req.body.remember === true;
 
@@ -245,39 +159,32 @@ exports.login = async (req, res) => {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.INVALID_CREDENTIALS);
     }
 
-    const user = await User.byLogin(email);
-
-    // Validate user and password
-    if (!user || !(await hash.comparePassword(password, user.password))) {
+    const user = await User.byEmail(email, { secrets: true });
+    const matches = await hash.comparePassword(password, user ? user.password : await noAccount);
+    if (!user || !matches) {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.WRONG_CREDENTIALS);
     }
 
-    // Check if account is active
+    // Said only to somebody who knows the password
     if (!user.isActive) {
       return handleError(res, HTTP_STATUS.FORBIDDEN, MESSAGES.ACCOUNT_DEACTIVATED);
     }
-
-    // Generate new access token
-    const newAccessToken = jwt.generateAccessToken(user);
-    
-    // Only set access token in cookies
-    cookieHelper.setAccessTokenCookie(res, newAccessToken);
-
-    // Create session with refresh token if remember me is checked
-    if (remember) {
-      const refreshToken = jwt.generateRefreshToken(user);
-      await Session.save(user._id, refreshToken, getDeviceInfo(req));
+    if (isSuspended(user)) {
+      return handleError(res, HTTP_STATUS.FORBIDDEN, MESSAGES.ACCOUNT_SUSPENDED);
     }
 
-    // Update last login
-    await User.update(user._id, { lastLogin: new Date() });
+    const [accessToken, data] = await Promise.all([
+      signIn(req, res, user, remember),
+      createUserData(user),
+      User.update(user._id, { lastLogin: new Date() }),
+    ]);
 
     return res.status(HTTP_STATUS.OK).json(
       createResponse(
         MESSAGES.LOGGED_IN_SUCCESS,
         1,
-        { accessToken: newAccessToken },
-        await createUserData(user)
+        { accessToken },
+        data
       )
     );
 
@@ -297,7 +204,7 @@ exports.forgetPassword = async (req, res) => {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.INVALID_EMAIL);
     }
 
-    const user = await User.byLogin(email);
+    const user = await User.byEmail(email, { secrets: true });
 
     // The same answer whether the account exists or not, and the link goes only to its owner's inbox
     const answer = createResponse(MESSAGES.RESET_LINK_SENT);
@@ -324,7 +231,8 @@ exports.forgetPassword = async (req, res) => {
       </div>
     `;
 
-    await sendEmail(user.email, emailTitle, emailHtml);
+    // Not waited for: a slower answer would say that the account exists
+    sendEmail(user.email, emailTitle, emailHtml).catch((err) => console.error('The reset email was not sent:', err.message));
 
     return res.status(HTTP_STATUS.OK).json(answer);
 
@@ -339,7 +247,7 @@ exports.forgetPassword = async (req, res) => {
 exports.resetPassword = async (req, res) => {
   try {
     const { password } = req.body;
-    const token = req.query?.resetToken || req.cookies?.resetToken || req.body.resetToken;
+    const token = req.query?.resetToken || req.body.resetToken;
 
     if (!token?.trim() || !password?.trim()) {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.TOKEN_PASSWORD_REQUIRED);
@@ -361,8 +269,6 @@ exports.resetPassword = async (req, res) => {
     // Every device has to sign in again
     await User.setPassword(user._id, await hash.hashPassword(password));
 
-    // Clear reset cookie and access token
-    cookieHelper.clearResetCookie(res);
     cookieHelper.clearAuthCookies(res);
 
     return res.status(HTTP_STATUS.OK).json({ 
@@ -378,213 +284,42 @@ exports.resetPassword = async (req, res) => {
 };
 
 /**
- * Refresh access token using device session
- */
-exports.refreshAccessToken = async (req, res) => {
-  try {
-    const { accessToken } = req.cookies || {};
-    
-    if (!accessToken) {
-      return handleError(res, HTTP_STATUS.UNAUTHORIZED, MESSAGES.NO_ACCESS_TOKEN);
-    }
-
-    let decoded;
-    try {
-      decoded = jwt.verifyToken(accessToken, 'access');
-    } catch (error) {
-      return handleError(res, HTTP_STATUS.UNAUTHORIZED, MESSAGES.INVALID_ACCESS_TOKEN);
-    }
-    
-    const user = await User.byId(decoded.id);
-    if (!user || !user.isActive || !jwt.isCurrent(decoded, user)) {
-      return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
-    }
-
-    const deviceInfo = getDeviceInfo(req);
-    
-    // Find active session for this device
-    const activeSession = await Session.forDevice(user._id, deviceInfo);
-
-    if (!activeSession) {
-      return handleError(res, HTTP_STATUS.FORBIDDEN, MESSAGES.INVALID_ACCESS_TOKEN);
-    }
-
-    // Verify the refresh token from the session
-    try {
-      jwt.verifyToken(activeSession.token, 'refresh');
-    } catch (error) {
-      // Remove invalid session
-      await Session.remove(user._id, activeSession._id);
-      return handleError(res, HTTP_STATUS.FORBIDDEN, MESSAGES.INVALID_ACCESS_TOKEN);
-    }
-
-    // Generate new access token
-    const newAccessToken = jwt.generateAccessToken(user);
-    cookieHelper.setAccessTokenCookie(res, newAccessToken);
-
-    // Update session expiry
-    await Session.extend(activeSession._id);
-
-    return res.status(HTTP_STATUS.OK).json(
-      createResponse(
-        MESSAGES.ACCESS_TOKEN_REFRESHED,
-        1,
-        { accessToken: newAccessToken },
-        {}
-      )
-    );
-
-  } catch (error) {
-    return handleError(res, HTTP_STATUS.INTERNAL_SERVER_ERROR, MESSAGES.INTERNAL_ERROR, error);
-  }
-};
-
-/**
- * Logout user from current device only
+ * Sign out this device. Its access token stops working at once.
  */
 exports.logout = async (req, res) => {
   try {
-    const { accessToken } = req.cookies || {};
-    
-    if (accessToken) {
-      try {
-        const decoded = jwt.verifyToken(accessToken, 'access');
-        await Session.removeDevice(decoded.id, getDeviceInfo(req));
-      } catch (error) {
-        console.error("Error during logout session cleanup:", error.message);
-      }
-    }
-
-    // Clear access token cookie
+    const { accessToken, refreshToken } = req.cookies || {};
+    await Session.end(jwt.readAccessToken(accessToken)?.session, refreshToken);
     cookieHelper.clearAuthCookies(res);
-    
-    return res.status(HTTP_STATUS.OK).json({ 
-      message: MESSAGES.LOGGED_OUT 
-    });
-    
+    return res.status(HTTP_STATUS.OK).json({ message: MESSAGES.LOGGED_OUT });
   } catch (error) {
     return handleError(res, HTTP_STATUS.INTERNAL_SERVER_ERROR, MESSAGES.LOGOUT_ERROR, error);
   }
 };
 
 /**
- * Logout from all devices
- */
-exports.logoutAllDevices = async (req, res) => {
-  try {
-    const { accessToken } = req.cookies || {};
-    
-    if (!accessToken) {
-      return handleError(res, HTTP_STATUS.UNAUTHORIZED, MESSAGES.NO_ACCESS_TOKEN);
-    }
-
-    const decoded = jwt.verifyToken(accessToken, 'access');
-    const user = await User.byId(decoded.id);
-    
-    if (!user || !jwt.isCurrent(decoded, user)) {
-      return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
-    }
-
-    // Clear all sessions
-    await Session.removeAll(user._id);
-
-    // Clear access token cookie
-    cookieHelper.clearAuthCookies(res);
-    
-    return res.status(HTTP_STATUS.OK).json({ 
-      message: "Logged out from all devices successfully." 
-    });
-    
-  } catch (error) {
-    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
-      return handleError(res, HTTP_STATUS.UNAUTHORIZED, MESSAGES.INVALID_ACCESS_TOKEN);
-    }
-    return handleError(res, HTTP_STATUS.INTERNAL_SERVER_ERROR, MESSAGES.LOGOUT_ERROR, error);
-  }
-};
-
-/**
- * Get active sessions for current user
+ * The devices where this person is signed in
  */
 exports.getActiveSessions = async (req, res) => {
-  try {
-    const { accessToken } = req.cookies || {};
-    
-    if (!accessToken) {
-      return handleError(res, HTTP_STATUS.UNAUTHORIZED, MESSAGES.NO_ACCESS_TOKEN);
-    }
+  const sessions = await Session.active(req.user._id);
+  return res.status(HTTP_STATUS.OK).json({ sessions: sessions.map((s) => ({ ...s, isCurrent: s.id === req.sessionId })) });
+};
 
-    const decoded = jwt.verifyToken(accessToken, 'access');
-    const user = await User.byId(decoded.id);
-    
-    if (!user || !user.isActive) {
-      return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
-    }
-
-    const activeSessions = await Session.active(user._id);
-
-    // Return sessions without the actual tokens for security
-    const sessionData = activeSessions.map(session => ({
-      id: session._id,
-      device: session.device,
-      os: session.os,
-      browser: session.browser,
-      ip: session.ip,
-      expires: session.expires,
-      isCurrentDevice: session.ip === getDeviceInfo(req).ip && session.device === getDeviceInfo(req).device
-    }));
-
-    return res.status(HTTP_STATUS.OK).json(
-      createResponse(
-        "Active sessions retrieved successfully.",
-        1,
-        { totalSessions: sessionData.length },
-        { sessions: sessionData }
-      )
-    );
-
-  } catch (error) {
-    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
-      return handleError(res, HTTP_STATUS.UNAUTHORIZED, MESSAGES.INVALID_ACCESS_TOKEN);
-    }
-    return handleError(res, HTTP_STATUS.INTERNAL_SERVER_ERROR, MESSAGES.INTERNAL_ERROR, error);
+exports.logoutDevice = async (req, res) => {
+  if (!await Session.remove(req.user._id, req.params.sessionId)) {
+    return handleError(res, HTTP_STATUS.NOT_FOUND, 'Session not found!');
   }
+  return res.status(HTTP_STATUS.OK).json({ message: 'Device signed out.' });
 };
 
 /**
- * Logout from specific device/session
+ * Sign out everywhere except here
  */
-exports.logoutDevice = async (req, res) => {
-  try {
-    const { sessionId } = req.params;
-    const { accessToken } = req.cookies || {};
-    
-    if (!accessToken) {
-      return handleError(res, HTTP_STATUS.UNAUTHORIZED, MESSAGES.NO_ACCESS_TOKEN);
-    }
-
-    const decoded = jwt.verifyToken(accessToken, 'access');
-    const user = await User.byId(decoded.id);
-    
-    if (!user || !jwt.isCurrent(decoded, user)) {
-      return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
-    }
-
-    if (!await Session.remove(user._id, sessionId)) {
-      return handleError(res, HTTP_STATUS.NOT_FOUND, "Session not found!");
-    }
-
-    return res.status(HTTP_STATUS.OK).json({ 
-      message: "Device logged out successfully." 
-    });
-    
-  } catch (error) {
-    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
-      return handleError(res, HTTP_STATUS.UNAUTHORIZED, MESSAGES.INVALID_ACCESS_TOKEN);
-    }
-    return handleError(res, HTTP_STATUS.INTERNAL_SERVER_ERROR, MESSAGES.LOGOUT_ERROR, error);
-  }
+exports.logoutOtherDevices = async (req, res) => {
+  const count = await Session.removeOthers(req.user._id, req.sessionId);
+  return res.status(HTTP_STATUS.OK).json({ message: 'All other devices were signed out.', count });
 };
+
 /**
  * Change Password (for logged-in users)
  */
@@ -601,9 +336,6 @@ exports.changePassword = async (req, res) => {
     if (!user) {
       return res.status(401).json({ message: "Not authenticated!" });
     }
-    if (String(newPassword).length < 8) {
-      return res.status(400).json({ message: "The new password needs at least 8 characters." });
-    }
 
     // Verify old password
     const isMatch = await hash.comparePassword(oldPassword, user.password);
@@ -612,8 +344,9 @@ exports.changePassword = async (req, res) => {
     }
 
     // Other devices have to log in again. This one gets a new token and stays signed in.
+    const remember = await Session.isRemembered(req.sessionId);
     const updated = await User.setPassword(user._id, await hash.hashPassword(newPassword));
-    cookieHelper.setAccessTokenCookie(res, jwt.generateAccessToken(updated));
+    await signIn(req, res, updated, remember);
 
     return res.status(200).json({ message: "Password changed successfully." });
   } catch (error) {

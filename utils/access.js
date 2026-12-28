@@ -19,4 +19,7 @@ const showTo = (user, list) => {
 
 const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-module.exports = { canHear, showTo, escapeHtml };
+/** Switched off by the staff, or banned for now. */
+const isSuspended = (user) => !user.isActive || (!!user.bannedUntil && new Date(user.bannedUntil) > new Date());
+
+module.exports = { canHear, showTo, escapeHtml, isSuspended };

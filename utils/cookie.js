@@ -1,43 +1,16 @@
-// exports.setAuthCookies = function (res, accessToken, refreshToken) {
-//   createCookie(res, 'accessToken', accessToken, 60 * 60 * 1000); // 1 hour
-//   createCookie(res, 'refreshToken', refreshToken, 7 * 24 * 60 * 60 * 1000); // 7 days
-// };
+const HOUR = 60 * 60 * 1000;
 
-exports.setAccessTokenCookie = function (res, accessToken) {
-  createCookie(res, 'accessToken', accessToken, 60 * 60 * 1000); // 1 hour
-};
-
-exports.setResetCookie = function (res, resetToken) {
-  createCookie(res, 'resetToken', resetToken, 10 * 60 * 1000); // 10 minutes
-};
-
-exports.clearResetCookie = function (res) {
-  removeCookie(res, 'resetToken');
-};
-
-exports.clearAuthCookies = function (res) {
-  removeCookie(res, 'accessToken');
-};
-
-function createCookie(res, name, token, maxAge) {
+const options = () => {
   const isProduction = process.env.NODE_ENV === 'production';
-  
-  res.cookie(name, token, {
-    httpOnly: false,
-    secure: isProduction, // Set to true in production, false in development
-    sameSite: isProduction ? 'none' : 'lax', // Adjust sameSite based on environment
-    maxAge: maxAge,
-    path: '/',
-  });
-}
+  // The website is on another domain, so the browser only sends these with "none"
+  return { httpOnly: true, secure: isProduction, sameSite: isProduction ? 'none' : 'lax', path: '/' };
+};
 
-function removeCookie(res, name) {
-  const isProduction = process.env.NODE_ENV === 'production';
-  
-  res.clearCookie(name, {
-    httpOnly: false,
-    secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
-    path: '/',
-  });
-}
+/** Without `remember` the browser forgets both when it closes. */
+exports.setAccessToken = (res, token, remember) => res.cookie('accessToken', token, { ...options(), maxAge: remember ? HOUR : undefined });
+exports.setRefreshToken = (res, token, remember) => res.cookie('refreshToken', token, { ...options(), maxAge: remember ? 7 * 24 * HOUR : undefined });
+
+exports.clearAuthCookies = (res) => {
+  res.clearCookie('accessToken', options());
+  res.clearCookie('refreshToken', options());
+};

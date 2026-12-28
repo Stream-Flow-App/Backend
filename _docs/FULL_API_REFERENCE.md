@@ -18,7 +18,7 @@ StreamFlow is built on **Node.js / Express.js**, using **PostgreSQL** for all re
 
 | Middleware | Purpose | Failure |
 | :--- | :--- | :--- |
-| `checkAuthenticated` | Guards protected routes. Reads JWT from `Authorization: Bearer <token>` header or `accessToken` cookie. Attaches `req.user`. Auto-rotates expired access tokens if a valid `refreshToken` cookie exists. | `401 Unauthorized` |
+| `checkAuthenticated` | Guards protected routes. Reads JWT from `Authorization: Bearer <token>` header or `accessToken` cookie. Attaches `req.user`. Sets a new access token when the old one is over and the `refreshToken` cookie belongs to a running session. | `401 Unauthorized` |
 | `authorizeRoles(...roles)` | Restricts access by user role (`user`, `artist`, `moderator`, `admin`). | `403 Forbidden` |
 | `validateRequest` | Catches `express-validator` errors and halts the request. | `400 Bad Request` |
 | `optimizeImage` | Converts uploaded images to compressed `.webp` via `sharp`, updates `req.file`. | — |
@@ -87,9 +87,9 @@ Base path: `/api/users`
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `email` | String | Yes | Accepts email **or** username. |
+| `email` | String | Yes | The email of the account. |
 | `password` | String | Yes | The raw password. |
-| `remember` | Boolean | No | If `true`, issues a persistent `refreshToken`. |
+| `remember` | Boolean | No | If `true`, the browser stays signed in for 7 days after the last visit. |
 
 #### Response `200 OK`
 ```json
@@ -126,7 +126,7 @@ Base path: `/api/users`
 
 **Body:** `{ "email": "john@example.com" }`
 
-**Response `200 OK`:** `{ "message": "Reset link sent to email: john@example.com", ... }`
+**Response `200 OK`:** `{ "message": "If this email has an account, a reset link is on its way.", ... }`
 
 ---
 
@@ -138,8 +138,8 @@ Base path: `/api/users`
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `token` | String | Yes | From body, query `?resetToken=`, or cookie. |
-| `password` | String | Yes | The new password. |
+| `resetToken` | String | Yes | From body or query `?resetToken=`. |
+| `password` | String | Yes | 8 to 64 characters, with 1 uppercase, 1 lowercase and 1 special character. |
 
 **Response `200 OK`:** `{ "message": "Password reset successfully!" }`
 
@@ -152,7 +152,17 @@ Base path: `/api/users`
 
 **Body:** `{ "oldPassword": "...", "newPassword": "..." }`
 
-**Response `200 OK`:** `{ "message": "Password changed successfully." }`
+**Response `200 OK`:** `{ "message": "Password changed successfully." }`. Other devices have to sign in again.
+
+---
+
+### 1.7 Signed-in Devices (Authenticated)
+
+| Endpoint | What it does |
+| :--- | :--- |
+| `GET /api/users/sessions` | `{ "sessions": [{ "id", "device", "os", "browser", "ip", "usedAt", "expires", "isCurrent" }] }` |
+| `DELETE /api/users/sessions/:sessionId` | Signs out one device. |
+| `DELETE /api/users/sessions` | Signs out every device except this one. |
 
 ---
 
@@ -1146,6 +1156,9 @@ Sets the album's `status` to `"rejected"`. The album will not appear publicly.
 | `POST` | `/api/users/forget-password` | None | Send password reset email |
 | `POST` | `/api/users/reset-password` | None | Reset password via token |
 | `PUT` | `/api/users/change-password` | Required | Change password in-app |
+| `GET` | `/api/users/sessions` | Required | List my signed-in devices |
+| `DELETE` | `/api/users/sessions` | Required | Sign out all other devices |
+| `DELETE` | `/api/users/sessions/:sessionId` | Required | Sign out one device |
 | `GET` | `/api/users/profile/data` | Required | Get my profile |
 | `PUT` | `/api/users/profile` | Required | Edit my profile |
 | `PUT` | `/api/users/profile/playback` | Required | Sync playback state |
