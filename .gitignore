@@ -14,7 +14,8 @@ npm-debug.log*
 Thumbs.db
 
 # Uploads (local file storage)
-uploads/
+uploads/*/*
+!uploads/*/.gitkeep
 
 # Database dumps & migration artifacts
 dump/
