@@ -222,7 +222,7 @@ To ensure Stream Flow scales efficiently to thousands of concurrent users and a 
 - **Database Optimization (Resolved):** Added native MongoDB Text Search (`$text`) and Compound Indexes (`{ status: 1, isPrivate: 1 }`) to eliminate `O(N)` `COLLSCAN` operations and drastically improve global search efficiency.
 - **Missing Pagination (Resolved):** Hard limits and offsets (`skip`, `limit`) have been added to the `Audio` and `Playlist` controllers, guaranteeing an `O(1)` memory consumption per request, protecting the V8 heap as the library scales.
 - **Production Security (Resolved):** Added `helmet` to secure HTTP headers and protect against XSS/Clickjacking, and `express-rate-limit` to globally throttle the `/api/` endpoints (500 requests / 15m) to prevent DDoS and brute-force credential stuffing.
-- **Retroactive Audio Claiming (Resolved):** Intelligent matching logic added to the `register` controller. If a new user signs up with a username that matches an existing artist's name (ignoring spaces/case), the system automatically promotes them to `artist` and binds all matching legacy tracks (and their analytics) to the new account.
+- **Song ownership:** Registering never changes who owns a song or makes anyone an artist. The artist role comes from an application that the staff approve.
 
 ### 7.2 Current Open Technical Debt
 - **Synchronous Audio Processing:** File uploads are processed synchronously by Multer and Sharp before returning a response, tying up the Node.js event loop during heavy uploads.

@@ -34,7 +34,7 @@ exports.checkAuthenticated = async (req, res, next) => {
         }
 
         const user = await User.findById(decodedRefresh.id);
-        if (!user)
+        if (!user || !jwtHelper.isCurrent(decodedRefresh, user))
           return res
             .status(401)
             .json({ message: "Invalid refresh token user." });
@@ -63,6 +63,10 @@ exports.checkAuthenticated = async (req, res, next) => {
 
     if (!user) {
       return res.status(401).json({ message: "User not found!" });
+    }
+
+    if (!jwtHelper.isCurrent(decoded, user)) {
+      return res.status(401).json({ message: "Not authenticated!" });
     }
 
     if (!user.isActive || (user.bannedUntil && new Date(user.bannedUntil) > new Date())) {
@@ -105,7 +109,7 @@ exports.checkOptionalAuthenticated = async (req, res, next) => {
 
         if (decodedRefresh && decodedRefresh.id) {
           const user = await User.findById(decodedRefresh.id);
-          if (user) {
+          if (user && jwtHelper.isCurrent(decodedRefresh, user)) {
             if (!user.isActive || (user.bannedUntil && new Date(user.bannedUntil) > new Date())) {
               // User is banned
             } else {
@@ -130,7 +134,7 @@ exports.checkOptionalAuthenticated = async (req, res, next) => {
 
     if (decoded && !req.user) {
       const user = await User.findById(decoded.id);
-      if (user && (!user.isActive || (user.bannedUntil && new Date(user.bannedUntil) > new Date()))) {
+      if (user && (!jwtHelper.isCurrent(decoded, user) || !user.isActive || (user.bannedUntil && new Date(user.bannedUntil) > new Date()))) {
         req.user = null;
         req.isAuthenticated = false;
       } else {

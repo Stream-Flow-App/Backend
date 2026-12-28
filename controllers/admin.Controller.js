@@ -145,6 +145,7 @@ exports.updateUser = async function (req, res) {
     if (password) {
       const hashedPassword = await hash.hashPassword(password);
       user.password = hashedPassword;
+      user.tokenVersion += 1; // signs out every device
     }
 
     if (role) user.role = role;
@@ -170,6 +171,11 @@ exports.deactivateUser = async function (req, res) {
 
     if (!user) {
       return res.status(404).json({ message: "User not found!" });
+    }
+
+    // The same limit as a ban
+    if (req.user.role === 'moderator' && ['admin', 'moderator'].includes(user.role)) {
+      return res.status(403).json({ message: "You cannot deactivate this user." });
     }
 
     user.isActive = false;

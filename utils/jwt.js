@@ -14,6 +14,8 @@ exports.generateResetToken = function (user) {
 }
 
 exports.verifyResetToken = (token, user) => jwt.verify(token, process.env.RESET_SECRET + user.password);
+// Tokens made before versions existed count as version 0, so nobody is signed out by the update itself.
+exports.isCurrent = (payload, user) => (payload.version || 0) === (user.tokenVersion || 0);
 exports.decode = (token) => jwt.decode(token);
 
 exports.verifyToken = function (token , type) {
@@ -37,6 +39,7 @@ function generateToken(user, secret, period) {
     {
       id: user._id,
       username: user.username,
+      version: user.tokenVersion || 0,
     },
     secret,
     {

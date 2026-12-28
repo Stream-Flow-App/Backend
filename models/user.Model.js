@@ -53,6 +53,11 @@ const userShcema = new mongoose.Schema({
             ip: String,
         }
     ],
+    // Goes up when the password changes. Tokens made for an older number stop working.
+    tokenVersion: {
+        type: Number,
+        default: 0
+    },
     isActive: {
         type: Boolean,
         default: true

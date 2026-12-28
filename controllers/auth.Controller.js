@@ -1,11 +1,10 @@
 const hash = require("../utils/hash");
 const User = require("../models/user.Model");
-const Audio = require("../models/audio.Model");
 const jwt = require('../utils/jwt');
 const { sendEmail } = require("../utils/sendEmail");
 const cookieHelper = require('../utils/cookie');
 const { uploadToCloudinary } = require('../utils/cloudinary');
-const { canHear, safePattern, escapeHtml } = require('../utils/access');
+const { canHear, escapeHtml } = require('../utils/access');
 
 // Constants
 const HTTP_STATUS = {
@@ -200,7 +199,7 @@ const checkExistingAuth = async (accessToken, req) => {
       select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate'
     });
     
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !jwt.isCurrent(decoded, user)) {
       return { isLoggedIn: false };
     }
 
@@ -308,32 +307,9 @@ exports.register = async (req, res) => {
       }
     }
 
-    // --- Retroactive Audio Claiming ---
-    // If the system has songs where 'singer' matches this new username (ignoring spaces & case),
-    // we assign those songs to this user and automatically promote them to an artist.
-    const normalizedUsernameChars = trimmedUsername.toLowerCase().replace(/\s+/g, '').split('');
-    const regexPattern = '^\\s*' + normalizedUsernameChars.map(safePattern).join('\\s*') + '\\s*$';
-    const singerRegex = new RegExp(regexPattern, 'i');
-
-    // Only songs the admins added for an artist. Nobody can take another person's uploads by picking a name.
-    const admins = await User.find({ role: 'admin' }).distinct('_id');
-    const matchingAudios = await Audio.find({ singer: singerRegex, uploadedBy: { $in: admins } });
-    
-    if (matchingAudios.length > 0) {
-      newUser.role = 'artist'; // Auto-promote
-    }
-
+    // A name proves nothing, so songs and the artist role are only given by the staff.
     await newUser.save();
 
-    if (matchingAudios.length > 0) {
-      const audioIds = matchingAudios.map(a => a._id);
-      await Audio.updateMany(
-        { _id: { $in: audioIds } },
-        { $set: { uploadedBy: newUser._id } }
-      );
-    }
-
-    // Generate tokens
     const accessToken = jwt.generateAccessToken(newUser);
     const refreshToken = jwt.generateRefreshToken(newUser);
 
@@ -522,6 +498,7 @@ exports.resetPassword = async (req, res) => {
     // Update password and clear all sessions (security measure)
     user.password = await hash.hashPassword(password);
     user.sessions = []; // Clear all sessions when password is reset
+    user.tokenVersion += 1; // and stop the tokens already handed out
     await user.save();
 
     // Clear reset cookie and access token
@@ -559,7 +536,7 @@ exports.refreshAccessToken = async (req, res) => {
     }
     
     const user = await User.findById(decoded.id);
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !jwt.isCurrent(decoded, user)) {
       return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
     }
 
@@ -661,7 +638,7 @@ exports.logoutAllDevices = async (req, res) => {
     const decoded = jwt.verifyToken(accessToken, 'access');
     const user = await User.findById(decoded.id);
     
-    if (!user) {
+    if (!user || !jwt.isCurrent(decoded, user)) {
       return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
     }
 
@@ -754,7 +731,7 @@ exports.logoutDevice = async (req, res) => {
     const decoded = jwt.verifyToken(accessToken, 'access');
     const user = await User.findById(decoded.id);
     
-    if (!user) {
+    if (!user || !jwt.isCurrent(decoded, user)) {
       return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
     }
 
@@ -811,9 +788,11 @@ exports.changePassword = async (req, res) => {
     // Update password
     user.password = hashedPassword;
     
-    // Other devices have to log in again
+    // Other devices have to log in again. This one gets a new token and stays signed in.
     user.sessions = [];
+    user.tokenVersion += 1;
     await user.save();
+    cookieHelper.setAccessTokenCookie(res, jwt.generateAccessToken(user));
 
     return res.status(200).json({ message: "Password changed successfully." });
   } catch (error) {

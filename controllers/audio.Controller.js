@@ -250,15 +250,15 @@
       }
 
       const stat = fs.statSync(filePath);
-      const range = req.headers.range;
+      // "bytes=100-199", "bytes=100-" or "bytes=-100" for the last 100. Anything else gets the whole song.
+      const [, from, to] = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '') || [];
+      const last = stat.size - 1;
+      const start = from ? Number(from) : Math.max(0, stat.size - Number(to));
+      const end = from && to ? Math.min(Number(to), last) : last;
 
-      if (range) {
-        const [startStr, endStr] = range.replace(/bytes=/, '').split('-'); //"bytes=1000-2000" => 1000 , 200
-        const start = parseInt(startStr, 10); // decimal
-        const end = endStr ? parseInt(endStr, 10) : stat.size - 1;
-
-        if (start >= stat.size) {
-          return res.status(416).send('Requested range not satisfiable\n' + start + ' >= ' + stat.size);
+      if ((from || to) && !(from && to && Number(to) < Number(from))) {
+        if (start > last) {
+          return res.status(416).set('Content-Range', `bytes */${stat.size}`).end();
         }
 
         const chunkSize = (end - start) + 1;
@@ -422,7 +422,7 @@
   exports.incrementListenTimes = async (req, res, next) => {
     try {
       const audioId = req.params.id;
-      const listenedSeconds = Number(req.body?.listenedSeconds) || 0;
+      const listenedSeconds = Math.max(0, Number(req.body?.listenedSeconds) || 0);
       const isNewPlay = req.body?.isNewPlay !== false;
       
       const incObj = { totalListenSeconds: listenedSeconds };

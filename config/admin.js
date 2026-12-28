@@ -36,7 +36,7 @@ module.exports = async function secureAdmin() {
     const main = process.env.ADMIN_EMAIL ? admin.email === process.env.ADMIN_EMAIL.toLowerCase() : admin.username === 'admin';
     if (!published && !(wanted && main)) continue;
     if (wanted && main && await hash.comparePassword(wanted, admin.password)) continue;
-    await User.updateOne({ _id: admin._id }, { $set: { password: await hash.hashPassword(wanted && main ? wanted : crypto.randomBytes(32).toString('hex')), sessions: [] } });
+    await User.updateOne({ _id: admin._id }, { $set: { password: await hash.hashPassword(wanted && main ? wanted : crypto.randomBytes(32).toString('hex')), sessions: [] }, $inc: { tokenVersion: 1 } });
     console.warn(wanted && main ? 'The admin password was replaced.' : `Admin "${admin.username}" was using a published password, so it was locked. Set ADMIN_PASSWORD to open the account again.`);
   }
 
@@ -44,7 +44,7 @@ module.exports = async function secureAdmin() {
   const demo = await User.find({ email: /@streamflow\.com$/i, role: { $ne: 'admin' } }).select('+password');
   for (const user of demo) {
     if (!await isPublished(user.password)) continue;
-    await User.updateOne({ _id: user._id }, { $set: { password: await hash.hashPassword(crypto.randomBytes(32).toString('hex')), sessions: [] } });
+    await User.updateOne({ _id: user._id }, { $set: { password: await hash.hashPassword(crypto.randomBytes(32).toString('hex')), sessions: [] }, $inc: { tokenVersion: 1 } });
     console.warn(`"${user.username}" was using a published password, so it was locked.`);
   }
 };
