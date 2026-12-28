@@ -70,13 +70,30 @@ exports.addListening = async (id, seconds, plays) => {
   return rows[0] || null;
 };
 
+/** The words of a search, without signs. Ten are plenty. */
+const wordsOf = (text) => [...new Set(String(text).slice(0, 200).match(/[\p{L}\p{M}\p{N}]+/gu))].slice(0, 10);
+
+/** Songs with any of the words, those with all of them first. Sorting every match would be slow, so the two are read apart. */
+const matching = async (where, filters, words, { limit, skip }) => {
+  const n = filters.length + 1;
+  const values = [...filters, words];
+  const any = `${where} AND s.search @@ song_query($${n}::text[], false)`;
+  const all = `${where} AND s.search @@ song_query($${n}::text[], true)`;
+  if (words.length < 2) return paged(any, values, { fields: SONG, limit, skip });
+
+  const [best, total] = await Promise.all([list(all, values, { fields: SONG, limit, skip }), count(any, values)]);
+  if (best.length === limit) return { songs: best, total };
+  const before = best.length || !skip ? skip + best.length : await count(all, values);
+  const rest = await list(`${any} AND NOT s.search @@ song_query($${n}::text[], true)`, values, { fields: SONG, limit: limit - best.length, skip: Math.max(0, skip - before) });
+  return { songs: [...best, ...rest], total };
+};
+
 /** Songs anyone may hear. "all" and nothing both mean no filter. */
-exports.public = ({ text, genre, category, artist }, { limit, skip }) => {
+exports.public = ({ text, genre, category, artist }, page) => {
   const pick = (value) => (value && value !== 'all' ? String(value).toLowerCase() : null);
-  // Any of the words may match, as before. An empty query, such as only "the", finds nothing.
-  const where = `${PUBLIC} AND ($1::text IS NULL OR s.genre = (SELECT name FROM genres WHERE genre_key(name) = genre_key($1))) AND ($2::text IS NULL OR lower(s.category) = $2) AND ($3::text IS NULL OR lower(s.singer) = $3)
-    ${text ? "AND s.search @@ replace(plainto_tsquery('english', plain($4))::text, '&', '|')::tsquery" : ''}`;
-  return paged(where, [pick(genre), pick(category), pick(artist), ...(text ? [String(text).slice(0, 200)] : [])], { fields: SONG, limit, skip });
+  const where = `${PUBLIC} AND ($1::text IS NULL OR s.genre = (SELECT name FROM genres WHERE genre_key(name) = genre_key($1))) AND ($2::text IS NULL OR lower(s.category) = $2) AND ($3::text IS NULL OR lower(s.singer) = $3)`;
+  const filters = [pick(genre), pick(category), pick(artist)];
+  return text ? matching(where, filters, wordsOf(text), page) : paged(where, filters, { fields: SONG, ...page });
 };
 
 exports.byOwner = (userId, page) => paged('s.uploaded_by = $1', [userId], page);
