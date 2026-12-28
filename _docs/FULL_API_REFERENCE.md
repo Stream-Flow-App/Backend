@@ -1236,7 +1236,7 @@ Base path: `/api/contact`
 **Authentication:** None
 **Content-Type:** `application/json`
 
-Submits a message from the contact form to the support email via Nodemailer.
+Submits a message from the contact form to the support email. At most 5 messages in 15 minutes.
 
 **Request Body (JSON):**
 | Field | Type | Required | Description |

@@ -20,13 +20,13 @@
 
 ## Built with
 
-Node.js, Express 5, PostgreSQL, MongoDB, JWT, Cloudinary for songs and images, and Nodemailer.
+Node.js, Express 5, PostgreSQL, MongoDB, JWT, Cloudinary for songs and images, and Brevo or Gmail for email.
 
 **Why two databases?** Accounts, songs, albums, playlists, favourites and applications all point to each other, so they live in PostgreSQL. Deleting a song also takes it out of every playlist, a song cannot be in a list twice, and approving an artist changes the application, the role and the notification together or not at all. MongoDB keeps one thing: where each person's player stopped, a small document that is replaced every few seconds. If MongoDB is down, the app still works.
 
 ## Run it
 
-You need Node.js 22 and a PostgreSQL database, such as Supabase. The tables are made on the first start. MongoDB is optional. Uploads need a Cloudinary account, and password reset emails need a Gmail account.
+You need Node.js 22 and a PostgreSQL database, such as Supabase. The tables are made on the first start. MongoDB is optional. Uploads need a Cloudinary account, and password reset emails need a Brevo or a Gmail account.
 
 ```bash
 npm install
@@ -42,7 +42,7 @@ The API opens on `http://localhost:3000`, with the reference on `/` and Swagger 
 npm test
 ```
 
-172 tests start the real API against a temporary PostgreSQL and MongoDB. They check sign-in, roles, who can hear a song, how playlists and albums are saved, and what the database promises. They need no `.env` file and never touch live data. The first run downloads a MongoDB test program. GitHub Actions runs them on every push to `main` and on every pull request.
+180 tests start the real API against a temporary PostgreSQL and MongoDB. They check sign-in, roles, who can hear a song, how playlists and albums are saved, and what the database promises. They need no `.env` file and never touch live data. The first run downloads a MongoDB test program. GitHub Actions runs them on every push to `main` and on every pull request.
 
 ## Move from the old MongoDB version
 

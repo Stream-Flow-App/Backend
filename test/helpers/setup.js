@@ -47,14 +47,16 @@ async function start() {
     ACCESS_SECRET: 'test-access-secret',
     RESET_SECRET: 'test-reset-secret',
     BASE_URL: 'http://localhost:5173',
+    EMAIL_USER: 'support@example.com',
+    BREVO_API_KEY: '',
     ADMIN_EMAIL: '',
     ADMIN_PASSWORD: '',
   });
 
   // These two are replaced before the controllers load, so they pick up the test versions.
-  require('../../utils/sendEmail').sendEmail = async (to, subject, html) => {
+  require('../../utils/sendEmail').sendEmail = async (to, subject, html, { replyTo } = {}) => {
     if (outbox.trouble) return outbox.trouble();
-    outbox.push({ to, subject, html });
+    outbox.push({ to, subject, html, replyTo });
   };
   require('../../utils/cloudinary').uploadToCloudinary = async (file) => {
     fs.rmSync(file, { force: true });
