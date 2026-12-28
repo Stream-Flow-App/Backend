@@ -73,7 +73,7 @@ test('nobody but this server can read the tables', async () => {
   await db.query('CREATE ROLE anon; GRANT USAGE ON SCHEMA public TO anon; GRANT ALL ON ALL TABLES IN SCHEMA public TO anon;');
   await tx(async (client) => {
     await client.query('SET LOCAL ROLE anon');
-    for (const table of ['users', 'sessions', 'songs', 'notifications']) {
+    for (const table of ['users', 'sessions', 'songs', 'saved_albums', 'genres', 'notifications']) {
       assert.equal((await client.query(`SELECT 1 FROM ${table}`)).rowCount, 0, table);
     }
   });
@@ -97,13 +97,43 @@ test('the player resumes, without a song that was hidden later', async () => {
   assert.deepEqual(lastPlayback.queue.map((s) => s._id), [now.id]);
 });
 
+test('a genre is one row, however people write it', async () => {
+  const artist = await makeUser('artist');
+  const Song = require('../models/song.Model');
+  const made = [];
+  for (const genre of ['Trip-Hop', 'trip hop', ' TRIP  HOP ', 'Triphop']) made.push(await makeSong(artist, { genre }));
+  assert.deepEqual(made.map((s) => s.genre), Array(4).fill('Trip-Hop'));
+  assert.equal((await Song.update((await makeSong(artist))._id, { genre: 'trip-hop', singer: '  Two   Words ' })).singer, 'Two Words');
+  for (const asked of ['trip-hop', 'Trip Hop']) {
+    const { audios } = (await visitor().get('/audios').query({ genre: asked })).body;
+    assert.equal(audios.length, 5, asked);
+  }
+  assert.equal((await visitor().get('/audios').query({ genre: 'nothing' })).body.audios.length, 0);
+
+  await db.query("UPDATE genres SET name = 'Trip Hop' WHERE name = 'Trip-Hop'"); // renamed once, right everywhere
+  assert.equal((await Song.byId(made[2]._id)).genre, 'Trip Hop');
+  await assert.rejects(db.query("UPDATE songs SET genre = 'Unknown to us' WHERE id = $1", [made[0]._id]), { code: '23503' });
+  await assert.rejects(db.query("INSERT INTO genres (name) VALUES ('triphop')"), { code: '23505' });
+});
+
+test('a phone number can be set and emptied, and is empty at first', async () => {
+  const user = await makeUser();
+  const save = async (phone) => (await visitor(user).put('/api/users/profile').field('phone', phone)).body.user.phone;
+  assert.equal((await visitor(user).get('/api/users/profile/data')).body.user.phone, null);
+  assert.equal(await save('+20 100'), '+20 100');
+  assert.equal((await visitor(user).put('/api/users/profile').field('name', 'Same phone')).body.user.phone, '+20 100');
+  assert.equal(await save(''), null);
+  assert.equal(await save('+20 100'), '+20 100');
+  assert.equal(await save('No Phone Number'), null); // a page from before this change
+});
+
 test('the copy from MongoDB keeps ids, order and links, and leaves out what points to nothing', async () => {
   const { ObjectId } = mongoose.Types;
   const mongo = mongoose.connection.db;
   const [owner, orphanOwner, a, b, lost, album, copy, missing] = Array.from({ length: 8 }, () => new ObjectId());
   const song = (_id, uploadedBy, extra) => ({ _id, uploadedBy, title: 'T', singer: 'S', genre: 'G', duration: 10, audioUrl: 'https://f/a', coverImageUrl: 'https://f/c', status: 'approved', ...extra });
   await mongo.collection('users').insertOne({ _id: owner, name: 'Old Owner', username: 'oldowner', email: 'Old@Example.com', password: 'hash', role: 'artist', tokenVersion: 3, favorites: [b, a, missing], lastPlayback: { songId: a, currentTime: 7, queue: [a, b] } });
-  await mongo.collection('audios').insertMany([song(a, owner, { totalListenSeconds: -5 }), song(b, owner), song(lost, orphanOwner)]);
+  await mongo.collection('audios').insertMany([song(a, owner, { totalListenSeconds: -5 }), song(b, owner, { genre: ' g ', singer: 'S ' }), song(lost, orphanOwner)]);
   await mongo.collection('albums').insertOne({ _id: album, name: 'Old Album', owner, audio: [b, a, b, missing], isPublic: true, status: 'approved' });
   await mongo.collection('playlists').insertOne({ _id: copy, name: 'Old Copy', owner, audio: [b, a], originalId: album });
 
@@ -113,9 +143,11 @@ test('the copy from MongoDB keeps ids, order and links, and leaves out what poin
   const report = await copyFromMongo();
 
   assert.deepEqual(report.songs, { found: 3, copied: 2 });
+  assert.deepEqual((await db.query('SELECT DISTINCT genre, singer FROM songs')).rows, [{ genre: 'G', singer: 'S' }]);
+  assert.equal((await db.query('SELECT phone FROM users')).rows[0].phone, null);
   assert.deepEqual(await songsOf('album_songs', 'album_id', String(album)), [String(b), String(a)]);
-  const { rows: [playlist] } = await db.query('SELECT source_album_id FROM playlists WHERE id = $1', [String(copy)]);
-  assert.equal(playlist.source_album_id, String(album));
+  const { rows: [saved] } = await db.query('SELECT album_id FROM saved_albums WHERE id = $1', [String(copy)]);
+  assert.equal(saved.album_id, String(album));
   const user = await require('../models/user.Model').byEmail('old@example.com', { secrets: true });
   assert.equal(user._id, String(owner));
   assert.equal(user.tokenVersion, 3);

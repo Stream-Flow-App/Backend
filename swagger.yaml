@@ -396,8 +396,6 @@ paths:
                   type: string
                 isPublic:
                   type: boolean
-                isAlbum:
-                  type: boolean
                 audio:
                   type: array
                   items:

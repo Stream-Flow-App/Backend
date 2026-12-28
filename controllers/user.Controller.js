@@ -61,7 +61,9 @@ exports.showProfile = async function (req, res) {
 
 exports.editProfile = async function (req, res) {
   const text = (value) => value?.trim() || undefined;
-  const changes = { name: text(req.body.name), username: text(req.body.username), phone: text(req.body.phone) };
+  // Emptied means no number. Pages opened before this change send the old words for it.
+  const phoneOf = (value) => (value === undefined ? undefined : value.trim().replace(/^No Phone Number$/, '') || null);
+  const changes = { name: text(req.body.name), username: text(req.body.username), phone: phoneOf(req.body.phone) };
 
   if (req.file) {
     try {

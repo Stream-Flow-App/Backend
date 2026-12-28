@@ -48,16 +48,21 @@ module.exports = async function copyFromMongo() {
       const username = text(u.username, `user-${u._id}`).trim().toLowerCase();
       return {
         id: id(u._id), username, name: u.name?.trim().length >= 2 ? u.name.trim() : username, email: u.email.trim().toLowerCase(), password: u.password,
-        phone: text(u.phone, 'No Phone Number'), profile_img: text(u.profileImg, 'No Profile Picture'), role: u.role || 'user',
+        phone: u.phone === 'No Phone Number' ? null : text(u.phone, null), profile_img: text(u.profileImg, 'No Profile Picture'), role: u.role || 'user',
         is_active: u.isActive !== false, banned_until: u.bannedUntil || null, token_version: u.tokenVersion || 0, last_login: u.lastLogin || dates(u).created_at, ...dates(u),
       };
     }));
+
+    const genreKey = (name) => name.toLowerCase().replace(/[\s-]+/g, '');
+    const genres = new Map();
+    for (const s of songs) if (!genres.has(genreKey(s.genre))) genres.set(genreKey(s.genre), s.genre.trim());
+    await add('genres', { name: 'text' }, [...genres.values()].map((name) => ({ name })));
 
     await add('songs', {
       id: 'text', title: 'text', singer: 'text', genre: 'text', category: 'text', duration: 'double precision', audio_url: 'text', cover_image_url: 'text',
       is_private: 'boolean', status: 'text', uploaded_by: 'text', listen_times: 'integer', total_listen_seconds: 'double precision', created_at: 'timestamptz',
     }, songs.map((s) => ({
-      id: id(s._id), title: s.title, singer: s.singer, genre: s.genre, category: s.category || 'song', duration: Number(s.duration) || 0,
+      id: id(s._id), title: s.title, singer: s.singer.trim().replace(/\s+/g, ' '), genre: genres.get(genreKey(s.genre)), category: s.category || 'song', duration: Number(s.duration) || 0,
       audio_url: s.audioUrl, cover_image_url: s.coverImageUrl, is_private: !!s.isPrivate, status: s.status || 'pending', uploaded_by: id(s.uploadedBy),
       listen_times: Math.round(atLeastZero(s.listenTimes)), total_listen_seconds: atLeastZero(s.totalListenSeconds), created_at: dates(s).created_at,
     })), exists('users', 'uploaded_by'));
@@ -78,12 +83,17 @@ module.exports = async function copyFromMongo() {
     await add('albums', LIST, albums.map((a) => ({ ...list(a), status: a.status || 'pending' })), exists('users', 'owner_id'));
     await add('album_songs', { album_id: 'text', song_id: 'text', position: 'integer' }, entries(albums, 'album_id'), `${exists('albums', 'album_id')} AND ${exists('songs', 'song_id')}`);
 
-    await add('playlists', { ...LIST, is_album: 'boolean' }, playlists.map((p) => ({ ...list(p), status: p.status || 'approved', is_album: !!p.isAlbum })), exists('users', 'owner_id'));
-    await add('playlist_songs', { playlist_id: 'text', song_id: 'text', position: 'integer' }, entries(playlists, 'playlist_id'), `${exists('playlists', 'playlist_id')} AND ${exists('songs', 'song_id')}`);
+    // A saved copy of an album people can open becomes a link to it. Of any other album, the copy stays an ordinary playlist.
+    const open = new Set(albums.filter((a) => a.isPublic && a.status === 'approved').map((a) => id(a._id)));
+    const [saved, own] = [playlists.filter((p) => open.has(id(p.originalId))), playlists.filter((p) => !open.has(id(p.originalId)))];
+    await add('saved_albums', { id: 'text', user_id: 'text', album_id: 'text', created_at: 'timestamptz' },
+      saved.map((p) => ({ id: id(p._id), user_id: id(p.owner), album_id: id(p.originalId), created_at: dates(p).created_at })), `${exists('users', 'user_id')} AND ${exists('albums', 'album_id')}`);
+    await add('playlists', LIST, own.map((p) => ({ ...list(p), status: p.status || 'approved' })), exists('users', 'owner_id'));
+    await add('playlist_songs', { playlist_id: 'text', song_id: 'text', position: 'integer' }, entries(own, 'playlist_id'), `${exists('playlists', 'playlist_id')} AND ${exists('songs', 'song_id')}`);
     await client.query(
-      `UPDATE playlists p SET source_album_id = a.id, source_playlist_id = CASE WHEN a.id IS NULL THEN o.id END
-       FROM jsonb_to_recordset($1::jsonb) AS r(id text, source text) LEFT JOIN albums a ON a.id = r.source LEFT JOIN playlists o ON o.id = r.source WHERE p.id = r.id`,
-      [JSON.stringify(playlists.filter((p) => p.originalId).map((p) => ({ id: id(p._id), source: id(p.originalId) })))]);
+      `UPDATE playlists p SET source_playlist_id = o.id
+       FROM jsonb_to_recordset($1::jsonb) AS r(id text, source text) JOIN playlists o ON o.id = r.source WHERE p.id = r.id`,
+      [JSON.stringify(own.filter((p) => p.originalId).map((p) => ({ id: id(p._id), source: id(p.originalId) })))]);
 
     await add('artist_applications', {
       id: 'text', user_id: 'text', bio: 'text', social_links: 'jsonb', portfolio_links: 'jsonb', status: 'text', reviewed_by: 'text', review_notes: 'text', ...DATES,

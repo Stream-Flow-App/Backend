@@ -182,7 +182,7 @@ Base path: `/api/users`
   "user": {
     "name": "John Doe",
     "username": "johndoe",
-    "phone": "No Phone Number",
+    "phone": null,
     "role": "user",
     "profileImg": "https://res.cloudinary.com/.../profile.webp",
     "lastPlayback": { "currentTime": 95, "queue": [{ "_id": "...", "title": "..." }], "songId": { "_id": "...", "title": "..." } }
@@ -475,16 +475,18 @@ Fields (all optional): `title`, `genre`, `singer`, `album`, `isPrivate`, `cover`
 Base path: `/api/playlists`
 
 > [!NOTE]
-> As of the July 2026 refactor, **albums are managed via the dedicated `/api/albums` API (Section 5 below)**. The Playlist API is now exclusively for user playlists. The legacy `isAlbum` flag on the Playlist model still exists for backwards compatibility but new albums should use `/api/albums`.
+> As of the July 2026 refactor, **albums are managed via the dedicated `/api/albums` API (Section 5 below)**. The Playlist API is for playlists and saved albums. The old `isAlbum` flag is gone.
 
 ### 4.1 Get My Playlists
 
 **Endpoint:** `GET /api/playlists/me`
 **Authentication:** Required
 
+Playlists and saved albums together, newest first. `audio` holds only song ids; open a playlist to get its songs. A saved album has `isSavedAlbum: true` and the album's id in `originalId`. When the album is hidden, `isAvailable` is `false` and nothing of it is shown.
+
 ---
 
-### 4.2 Create Playlist / Album
+### 4.2 Create Playlist / Save an Album
 
 **Endpoint:** `POST /api/playlists`
 **Authentication:** Required
@@ -495,16 +497,15 @@ Base path: `/api/playlists`
 | `name` | String | Yes | Playlist/album name |
 | `description` | String | No | Defaults to `"No Description"` |
 | `isPublic` | Boolean | No | Defaults to `false` |
-| `isAlbum` | Boolean | No | If `true`, creates an album requiring approval |
 | `audio` | Array[ObjectId] | No | Initial audio track IDs |
-| `originalId` | ObjectId | No | An album to save to the library. The copy is made from the album itself, and saving it again returns the copy that is already there with `200` |
+| `originalId` | ObjectId | No | An album to save to the library. The library keeps a link to the album, and saving it again returns the same link with `200` |
 
 #### Response `201 Created`
 ```json
 {
   "success": true,
   "playlist": {
-    "_id": "...", "name": "My Album", "isAlbum": true, "status": "pending",
+    "_id": "...", "name": "My Playlist", "status": "approved",
     "owner": "64c4e6...", "audio": [], "cover": "No Cover"
   }
 }
@@ -712,7 +713,7 @@ Access rules:
 
 ### 5.5 Update Album
 
-Owner or admin/moderator can update album fields. An artist's edit sets the album back to `pending`, and saved copies follow once it is approved. An edit by the staff keeps the status and reaches saved copies right away. The same goes for adding or removing one song.
+Owner or admin/moderator can update album fields. While an album is public, an artist's edit waits for review and listeners keep the approved version. The artist gets the edit back, with `status: "pending"` and `isLive: true`; approving it publishes it, rejecting it leaves the public album alone. An edit by the staff counts right away, or changes the waiting edit if there is one. Making an album private never waits. The same goes for adding or removing one song.
 
 **Endpoint:** `PUT /api/albums/:id`  
 **Authentication:** Required (owner, admin, or moderator)  

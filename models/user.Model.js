@@ -28,7 +28,7 @@ exports.bySession = (id, sessionId) => one(
 exports.create = async ({ name, username, email, password, phone, profileImg, role }) => {
   const { rows } = await db.query(
     `INSERT INTO users AS u (name, username, email, password, phone, profile_img, role)
-     VALUES ($1, $2, $3, $4, COALESCE($5, 'No Phone Number'), COALESCE($6, 'No Profile Picture'), COALESCE($7, 'user'))
+     VALUES ($1, $2, $3, $4, $5, COALESCE($6, 'No Profile Picture'), COALESCE($7, 'user'))
      RETURNING ${USER}, u.email`,
     [String(name).trim(), low(username), mailbox(email), password, phone, profileImg, role],
   );

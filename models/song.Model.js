@@ -30,17 +30,25 @@ exports.byIds = async (ids) => {
   return rows;
 };
 
+/** The genre as it is already written, so another spelling does not become another genre. A new one is added. */
+const genreOf = async (name) => (await db.query(
+  'INSERT INTO genres (name) VALUES ($1) ON CONFLICT (genre_key(name)) DO UPDATE SET name = genres.name RETURNING name', [String(name).trim()])).rows[0].name;
+const tidy = (text) => String(text).trim().replace(/\s+/g, ' ');
+
 exports.create = async (song) => {
   const { rows } = await db.query(
     `INSERT INTO songs AS s (title, singer, genre, duration, audio_url, cover_image_url, is_private, status, uploaded_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${FULL}, s.uploaded_by AS "uploadedBy"`,
-    [song.title, song.singer, song.genre, song.duration, song.audioUrl, song.coverImageUrl, song.isPrivate, song.status, song.uploadedBy],
+    [song.title, tidy(song.singer), await genreOf(song.genre), song.duration, song.audioUrl, song.coverImageUrl, song.isPrivate, song.status, song.uploadedBy],
   );
   return rows[0];
 };
 
 exports.update = async (id, fields) => {
-  const { sql, values } = setters(COLUMNS, fields, 2);
+  const clean = { ...fields };
+  if (clean.genre !== undefined) clean.genre = await genreOf(clean.genre);
+  if (clean.singer !== undefined) clean.singer = tidy(clean.singer);
+  const { sql, values } = setters(COLUMNS, clean, 2);
   if (!sql.length) return exports.byId(id);
   const { rows } = await db.query(`UPDATE songs s SET ${sql.join(', ')} WHERE s.id = $1 RETURNING ${FULL}, s.uploaded_by AS "uploadedBy"`, [String(id), ...values]);
   return rows[0] || null;
@@ -62,7 +70,7 @@ exports.addListening = async (id, seconds, plays) => {
 exports.public = ({ text, genre, category, artist }, { limit, skip }) => {
   const pick = (value) => (value && value !== 'all' ? String(value).toLowerCase() : null);
   // Any of the words may match, as before. An empty query, such as only "the", finds nothing.
-  const where = `${PUBLIC} AND ($1::text IS NULL OR lower(s.genre) = $1) AND ($2::text IS NULL OR lower(s.category) = $2) AND ($3::text IS NULL OR lower(s.singer) = $3)
+  const where = `${PUBLIC} AND ($1::text IS NULL OR s.genre = (SELECT name FROM genres WHERE genre_key(name) = genre_key($1))) AND ($2::text IS NULL OR lower(s.category) = $2) AND ($3::text IS NULL OR lower(s.singer) = $3)
     ${text ? "AND s.search @@ replace(plainto_tsquery('english', plain($4))::text, '&', '|')::tsquery" : ''}`;
   return paged(where, [pick(genre), pick(category), pick(artist), ...(text ? [String(text).slice(0, 200)] : [])], { fields: SONG, limit, skip });
 };

@@ -66,10 +66,33 @@ module.exports = function songList({ table, songs, key, extraFields = '', extraC
     return (await withSongs(made, false, client))[0];
   };
 
+  /** Adds a song at the end. The first song also gives the list its cover. False when it is already there. */
+  const addSong = async (client, id, song) => {
+    await client.query(`SELECT 1 FROM ${table} WHERE id = $1 FOR UPDATE`, [id]); // two songs added together get two places
+    const { rows } = await client.query(
+      `INSERT INTO ${songs} (${key}, song_id, position) SELECT $1, $2, COALESCE(max(position), 0) + 1 FROM ${songs} WHERE ${key} = $1
+       ON CONFLICT DO NOTHING RETURNING position`, [id, song._id]);
+    if (!rows.length) return false;
+    await client.query(`UPDATE ${table} SET updated_at = now(), cover = CASE WHEN $3 AND cover = 'No Cover' THEN $2 ELSE cover END WHERE id = $1`, [id, song.coverImageUrl, rows[0].position === 1]);
+    return true;
+  };
+
+  /** Removes a song. If the list showed that song's cover, it now shows the one of its first song. A cover of its own stays. */
+  const removeSong = async (client, id, songId) => {
+    const { rows } = await client.query(
+      `DELETE FROM ${songs} ls USING songs s WHERE s.id = ls.song_id AND ls.${key} = $1 AND ls.song_id = $2 RETURNING s.cover_image_url AS cover`, [id, songId]);
+    if (!rows.length) return;
+    await client.query(
+      `UPDATE ${table} SET updated_at = now(), cover = CASE WHEN cover IN ('No Cover', $2) THEN COALESCE(${FIRST_COVER}, 'No Cover') ELSE cover END WHERE id = $1`, [id, rows[0].cover]);
+  };
+
   return {
-    setSongs,
+    find,
+    withSongs,
     createWith: create,
     updateWith: update,
+    addSongWith: addSong,
+    removeSongWith: removeSong,
     byId: async (id, options) => (await find('l.id = $1', [String(id)], options))[0] || null,
     byOwner: (userId, options) => paged('l.owner_id = $1', [userId], options),
     public: (page) => paged(PUBLIC, [], { owner: 'public', ...page }),
@@ -81,26 +104,7 @@ module.exports = function songList({ table, songs, key, extraFields = '', extraC
 
     create: (ownerId, fields, ids) => tx((client) => create(client, ownerId, fields, ids)),
 
-    /** Adds a song at the end. The first song also gives the list its cover. False when it is already there. `also` is saved together with it. */
-    addSong: (id, song, also) => tx(async (client) => {
-      await client.query(`SELECT 1 FROM ${table} WHERE id = $1 FOR UPDATE`, [id]); // two songs added together get two places
-      const { rows } = await client.query(
-        `INSERT INTO ${songs} (${key}, song_id, position) SELECT $1, $2, COALESCE(max(position), 0) + 1 FROM ${songs} WHERE ${key} = $1
-         ON CONFLICT DO NOTHING RETURNING position`, [id, song._id]);
-      if (!rows.length) return false;
-      await client.query(`UPDATE ${table} SET updated_at = now(), cover = CASE WHEN $3 AND cover = 'No Cover' THEN $2 ELSE cover END WHERE id = $1`, [id, song.coverImageUrl, rows[0].position === 1]);
-      if (also) await also(client);
-      return true;
-    }),
-
-    /** Removes a song. If the list showed that song's cover, it now shows the one of its first song. A cover of its own stays. */
-    removeSong: (id, songId, also) => tx(async (client) => {
-      const { rows } = await client.query(
-        `DELETE FROM ${songs} ls USING songs s WHERE s.id = ls.song_id AND ls.${key} = $1 AND ls.song_id = $2 RETURNING s.cover_image_url AS cover`, [id, songId]);
-      if (!rows.length) return;
-      await client.query(
-        `UPDATE ${table} SET updated_at = now(), cover = CASE WHEN cover IN ('No Cover', $2) THEN COALESCE(${FIRST_COVER}, 'No Cover') ELSE cover END WHERE id = $1`, [id, rows[0].cover]);
-      if (also) await also(client);
-    }),
+    addSong: (id, song) => tx((client) => addSong(client, id, song)),
+    removeSong: (id, songId) => tx((client) => removeSong(client, id, songId)),
   };
 };

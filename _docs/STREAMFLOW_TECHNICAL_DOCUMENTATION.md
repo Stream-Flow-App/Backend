@@ -139,7 +139,7 @@ Preventing arbitrary access to the artist tier.
 
 ## 6. Data Architecture & Database Schema
 
-The full definition, with every rule and index, is in `db/migrations/001_first_tables.sql`.
+The full definition, with every rule and index, is in `db/migrations/`.
 
 ```mermaid
 erDiagram
@@ -153,7 +153,10 @@ erDiagram
   songs ||--o{ album_songs : "placed in"
   playlists ||--o{ playlist_songs : holds
   songs ||--o{ playlist_songs : "placed in"
-  albums |o--o{ playlists : "saved as"
+  users ||--o{ saved_albums : saves
+  albums ||--o{ saved_albums : "saved by"
+  albums |o--o| albums : "edit in review"
+  genres ||--o{ songs : groups
   playlists |o--o{ playlists : "copied to"
   users ||--o| artist_applications : sends
   users ||--o{ notifications : receives
@@ -163,7 +166,9 @@ erDiagram
 - **No dead links:** deleting a song removes it from every album, playlist and favourites list.
 - **No doubles:** a song is in a list once, a person has one application, and emails and usernames are unique.
 - **Order is kept:** `album_songs` and `playlist_songs` store the position of each song.
-- **All or nothing:** reviewing an application, editing an album with its saved copies, and changing a password with its sessions each run in one transaction.
+- **One place for each fact:** a saved album is a link, so it always shows the album itself. A genre is one row, so "Hip Hop" and "hip-hop" are the same genre.
+- **Edits wait apart:** an artist's edit of a public album is a row of its own (`draft_of`) until the staff approve it. Listeners keep the approved version.
+- **All or nothing:** reviewing an application, approving an album edit, and changing a password with its sessions each run in one transaction.
 - **Closed to the outside:** row level security is on for every table with no policies, so Supabase's public web API returns nothing.
 
 ### 6.2 Player state (MongoDB, `playerstates`)
