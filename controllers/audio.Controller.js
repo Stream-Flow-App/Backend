@@ -67,14 +67,19 @@
     try {
       const { page, limit, skip } = pageOf(req.query, 50);
 
-      const { songs: audios, total: totalCount } = await Song.public(req.query, { limit, skip });
+      const { genre, category, artist } = req.query;
+      const [{ songs: audios, total: totalCount }, names] = await Promise.all([
+        Song.public(req.query, { limit, skip }),
+        req.query.names === 'true' ? remember(JSON.stringify(['names', genre, category, artist]), () => Song.publicNames({ genre, category, artist })) : undefined,
+      ]);
 
       res.json({ 
         count: audios.length, 
         totalCount,
         totalPages: Math.ceil(totalCount / limit),
         currentPage: page,
-        audios 
+        audios,
+        names,
       });
     } catch (err) {
       next(err);

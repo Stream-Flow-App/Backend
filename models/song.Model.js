@@ -106,12 +106,36 @@ const matching = async (where, filters, words, { limit, skip }) => {
 const linkedTo = (table) => (n) => `EXISTS (SELECT 1 FROM song_${table} l WHERE l.song_id = s.id AND l.name = (SELECT name FROM ${table} WHERE name_key(name) = name_key($${n})))`;
 const FILTERS = { genre: linkedTo('genres'), artist: linkedTo('artists'), category: (n) => `s.category = lower($${n})` };
 
-/** Songs anyone may hear. "all" and nothing both mean no filter. */
-exports.public = ({ text, ...asked }, page) => {
+/** The public songs that pass the filters. "all" and nothing both mean no filter. */
+const allowed = (asked) => {
   const used = Object.keys(FILTERS).filter((name) => asked[name] && asked[name] !== 'all');
   const values = used.map((name) => String(asked[name]));
-  const where = [PUBLIC, ...used.map((name, i) => FILTERS[name](i + 1))].join(' AND ');
+  return { values, where: [PUBLIC, ...used.map((name, i) => FILTERS[name](i + 1))].join(' AND ') };
+};
+
+/** Songs anyone may hear. */
+exports.public = ({ text, ...asked }, page) => {
+  const { where, values } = allowed(asked);
   return text ? matching(where, values, wordsOf(text), page) : paged(where, values, { fields: SONG, ...page });
+};
+
+const MOST_NAMES = 200;
+/**
+ * The genres and artists to choose from, the most used first. Each list leaves out its own filter,
+ * so another name can be chosen, and every name on it finds a song. An artist gets the picture of an uploader who has one.
+ */
+exports.publicNames = async (asked) => {
+  const read = async (table, own, more = '') => {
+    const { where, values } = allowed({ ...asked, [own]: 'all' });
+    return (await db.query(
+      `SELECT link.name${more} FROM songs s JOIN song_${table} link ON link.song_id = s.id JOIN users u ON u.id = s.uploaded_by
+       WHERE ${where} GROUP BY link.name ORDER BY count(*) DESC, link.name LIMIT ${MOST_NAMES}`, values)).rows;
+  };
+  const [genres, artists] = await Promise.all([
+    read('genres', 'genre'),
+    read('artists', 'artist', `, (array_agg(u.profile_img ORDER BY s.created_at DESC) FILTER (WHERE u.profile_img <> 'No Profile Picture'))[1] AS image`),
+  ]);
+  return { genres, artists };
 };
 
 exports.byOwner = (userId, page) => paged('s.uploaded_by = $1', [userId], page);
@@ -168,4 +192,4 @@ exports.toggleFavorite = async (userId, songId) => {
 
 exports.favorites = async (userId) => (await db.query(
   `SELECT ${FULL}, ${OWNER.public} AS "uploadedBy" FROM favorites f JOIN songs s ON s.id = f.song_id JOIN users u ON u.id = s.uploaded_by
-   WHERE f.user_id = $1 AND ${PUBLIC} ORDER BY f.created_at`, [userId])).rows;
+   WHERE f.user_id = $1 AND ${PUBLIC} ORDER BY f.created_at`, [userId])).rows.map(withText);

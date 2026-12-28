@@ -135,3 +135,31 @@ test('the update turns the old texts into links and leaves nothing out', async (
     await old.end();
   }
 });
+
+test('the first page can bring every genre and artist, not only those of its own songs', async () => {
+  const hall = { category: 'podcast' };
+  const make = async (fields) => db.query("UPDATE songs SET category = 'podcast' WHERE id = $1", [(await makeSong(artist, fields))._id]);
+  await make({ title: 'Hall 1', singer: 'Mira Holt, Teo Lark', genre: 'Swing' });
+  await make({ title: 'Hall 2', singer: 'Mira Holt', genre: 'Swing, Tango' });
+  await make({ title: 'Hall 3', singer: 'Orla Finn', genre: 'Tango' });
+  await make({ title: 'Hall 4', singer: 'Hidden Name', genre: 'Hidden Genre', isPrivate: true });
+  await make({ title: 'Hall 5', singer: 'Waiting Name', genre: 'Waiting Genre', status: 'pending' });
+  const read = async (query) => (await visitor().get('/audios').query({ limit: 1, ...hall, ...query })).body;
+  const of = ({ names: found }) => [found.genres.map((g) => g.name).sort(), found.artists.map((a) => a.name).sort()];
+
+  const first = await read({ names: true });
+  assert.equal(first.audios.length, 1);
+  assert.deepEqual(of(first), [['Swing', 'Tango'], ['Mira Holt', 'Orla Finn', 'Teo Lark']]);
+  // Another name can still be chosen, but never one that finds nothing
+  assert.deepEqual(of(await read({ names: true, artist: 'teo lark' })), [['Swing'], ['Mira Holt', 'Orla Finn', 'Teo Lark']]);
+  assert.deepEqual(of(await read({ names: true, genre: 'Tango' })), [['Swing', 'Tango'], ['Mira Holt', 'Orla Finn']]);
+  assert.equal((await read({})).names, undefined);
+});
+
+test('a favourite tells its names as lists and as text too', async () => {
+  const song = await makeSong(artist, { singer: 'Ada Quill, Bo Reed', genre: 'Swing' });
+  const fan = visitor(await makeUser('user'));
+  await fan.post(`/api/users/favorites/${song._id}`);
+  const [liked] = (await fan.get('/api/users/favorites')).body.favorites;
+  assert.deepEqual([liked.artists, liked.singer, liked.genre], [['Ada Quill', 'Bo Reed'], 'Ada Quill, Bo Reed', 'Swing']);
+});

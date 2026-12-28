@@ -63,9 +63,10 @@ Retrieves public songs with server-side pagination and filtering.
 | `category` | string | 'all' | Filter by category (`song`, `podcast`, `audiobook`). |
 | `artist` | string | 'all' | Songs that link to this artist, also when they share the song. |
 | `album` | string | 'all' | Filter by a specific album. |
+| `names` | boolean | false | `true` adds the genres and artists to choose from. |
 
 #### Responses
-- `200 OK` - Returns a paginated object: `{ audios: [], totalCount, totalPages, currentPage }`.
+- `200 OK` - Returns a paginated object: `{ audios: [], totalCount, totalPages, currentPage }`. With `names=true` also `names: { genres: [{ name }], artists: [{ name, image }] }`: up to 200 of each, the most used first, each list under the other filters.
 
 ---
 
