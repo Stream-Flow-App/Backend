@@ -3,7 +3,7 @@ const Song = require("../models/song.Model");
 const Album = require("../models/album.Model");
 const { uploadToCloudinary } = require('../utils/cloudinary');
 const { showTo } = require('../utils/access');
-const { lastPlayback, savePlayback } = require('../utils/playback');
+const { lastPlayback, readPlayback, savePlayback } = require('../utils/playback');
 const { isTaken } = require('../config/postgres');
 
 exports.getUser = async function (req, res) {
@@ -79,10 +79,22 @@ exports.editProfile = async function (req, res) {
   }
 };
 
+exports.getPlayback = async function (req, res) {
+  try {
+    res.status(200).json(await readPlayback(req.user));
+  } catch (err) {
+    console.error('Error reading playback:', err);
+    res.status(500).json({ message: 'Something went wrong while reading playback state' });
+  }
+};
+
 exports.syncPlayback = async function (req, res) {
   try {
-    await savePlayback(req.user._id, req.body || {});
-    res.status(200).json({ message: 'Playback state synced' });
+    const version = await savePlayback(req.user._id, req.body || {});
+    if (version === null) {
+      return res.status(409).json({ message: 'Another device saved after this one', ...await readPlayback(req.user) });
+    }
+    res.status(200).json({ message: 'Playback state synced', version });
   } catch (err) {
     console.error('Error syncing playback:', err);
     res.status(500).json({ message: 'Something went wrong while syncing playback state' });

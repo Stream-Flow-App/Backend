@@ -205,8 +205,16 @@ Base path: `/api/users`
 | :--- | :--- | :--- |
 | `songId` | ObjectId | Yes |
 | `currentTime` | Number | Yes |
+| `queue` | ObjectId[] | No |
+| `isShuffled` | Boolean | No |
+| `originalQueue` | ObjectId[] | No, the order before shuffling |
+| `version` | Number | No, the save this one builds on. Without it, the state is always replaced |
+| `tab` | String | No, a name for the browser tab |
 
-**Response `200 OK`:** `{ "message": "Playback state synced" }`
+**Response `200 OK`:** `{ "message": "Playback state synced", "version": 7 }`
+**Response `409 Conflict`:** another device saved later. Nothing was changed; the answer holds its `version`, `savedBy` and `lastPlayback`.
+
+`GET /api/users/profile/playback` returns the same three fields at any time.
 
 ---
 

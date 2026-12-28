@@ -9,6 +9,10 @@ const PlayerState = mongoose.model('PlayerState', new mongoose.Schema({
   songId: String,
   currentTime: { type: Number, default: 0 },
   queue: [String],
+  isShuffled: { type: Boolean, default: false },
+  originalQueue: [String], // the order before shuffling, to go back to it
+  version: Number, // goes up with every save, so an outdated tab can be recognised
+  savedBy: String, // the browser tab that saved last
 }, { timestamps: true }));
 
 module.exports = PlayerState;

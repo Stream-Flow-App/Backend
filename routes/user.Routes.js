@@ -21,6 +21,7 @@ router.put('/change-password', checkAuthenticated, authController.changePassword
 
 router.get('/profile/data', checkAuthenticated, userController.showProfile);
 router.put('/profile', upload.single('profileImg'), checkAuthenticated, optimizeImage, userController.editProfile);
+router.get('/profile/playback', checkAuthenticated, userController.getPlayback);
 router.put('/profile/playback', checkAuthenticated, userController.syncPlayback);
 // user routes
 router.get('/public/:username', userController.getPublicUser);

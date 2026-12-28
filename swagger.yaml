@@ -160,6 +160,17 @@ paths:
           description: Logged out successfully
 
   /users/profile/playback:
+    get:
+      tags: [Auth]
+      summary: Get the last saved playback state and which save it is
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: The version, the tab that saved it, and lastPlayback (null when there is nothing to resume)
+        '401':
+          description: Not authenticated
     put:
       tags: [Auth]
       summary: Sync cross-device playback state
@@ -182,9 +193,24 @@ paths:
                   type: array
                   items:
                     type: string
+                isShuffled:
+                  type: boolean
+                originalQueue:
+                  type: array
+                  description: The order before shuffling
+                  items:
+                    type: string
+                version:
+                  type: integer
+                  description: The save this one builds on. Without it, the state is always replaced.
+                tab:
+                  type: string
+                  description: A name for the browser tab, so it is never refused because of its own saves
       responses:
         '200':
-          description: Playback state synced
+          description: Playback state synced. Holds the new version.
+        '409':
+          description: Another device saved later. Holds its version and lastPlayback; nothing was changed.
         '401':
           description: Not authenticated
 
