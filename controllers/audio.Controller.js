@@ -2,6 +2,7 @@
   const fs = require('fs');
   const Song = require('../models/song.Model');
   const { uploadToCloudinary } = require('../utils/cloudinary');
+  const { removeFilesOf } = require('../utils/songFiles');
   const { canHear, mayManage, STAFF } = require('../utils/access');
   const User = require('../models/user.Model');
   const StaffAction = require('../models/staffAction.Model');
@@ -255,8 +256,9 @@
         return res.status(403).json({ message: 'Forbidden. Not your audio.' });
       }
 
-      await Song.remove(audio._id);
+      const files = await Song.remove(audio._id);
       res.json({ message: 'Audio deleted.' });
+      if (files) removeFilesOf(files);
     } catch (err) {
       next(err);
     }
@@ -265,8 +267,10 @@
   // === Admin Delete Audio ===
   exports.adminDeleteAudio = async (req, res, next) => {
     try {
-      if (!await Song.removeByStaff(req.params.id, req.user, reasonOf(req.body?.reason))) return res.status(404).json({ message: 'Audio not found.' });
+      const files = await Song.removeByStaff(req.params.id, req.user, reasonOf(req.body?.reason));
+      if (!files) return res.status(404).json({ message: 'Audio not found.' });
       res.json({ message: 'Audio deleted by admin.' });
+      removeFilesOf(files);
     } catch (err) {
       next(err);
     }

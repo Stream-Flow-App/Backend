@@ -73,8 +73,10 @@ exports.update = (id, { singer, genre, ...fields }) => tx(async (client) => {
   return exports.byId(id, client);
 });
 
-/** Also takes the song out of every album, playlist and favourites list. */
-exports.remove = async (id) => (await db.query('DELETE FROM songs WHERE id = $1', [String(id)])).rowCount > 0;
+/** Also takes the song out of every album, playlist and favourites list. Gives the addresses of its files, or null when there is no such song. */
+const remove = async (id, client = db) => (await client.query(
+  'DELETE FROM songs WHERE id = $1 RETURNING audio_url AS "audioUrl", cover_image_url AS "coverImageUrl"', [String(id)])).rows[0] || null;
+exports.remove = (id) => remove(id);
 
 exports.addListening = async (id, seconds, plays) => {
   const { rows } = await db.query(
@@ -175,11 +177,11 @@ exports.review = async (id, staff, status, reason) => {
 
 exports.removeByStaff = (id, staff, reason) => tx(async (client) => {
   const song = await lockFor(client, id, staff);
-  if (!song) return false;
-  await client.query('DELETE FROM songs WHERE id = $1', [song._id]);
+  if (!song) return null;
+  const files = await remove(song._id, client);
   await StaffAction.record(client, staff, 'delete_song', song, reason ? { reason } : {});
   if (song.ownerId !== staff._id) await Notification.send(client, song.ownerId, { title: 'Song removed', message: `"${song.name}" was removed by the StreamFlow team.${because(reason)}`, type: 'warning' });
-  return true;
+  return files;
 });
 
 /** Adds or removes a favourite. Null when there is no such song. */

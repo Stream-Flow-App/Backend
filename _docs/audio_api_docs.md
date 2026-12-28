@@ -149,7 +149,7 @@ Edits the metadata or cover art of an existing song. Users can only update their
 ---
 
 ### 8. Delete Audio
-Permanently deletes an audio file from the platform. Users can only delete their own uploads.
+Permanently deletes an audio file from the platform. Its sound and cover also leave Cloudinary, unless an album, playlist, profile or other song still shows the file. Users can only delete their own uploads.
 
 - **URL:** `DELETE /api/audios/:id`
 - **Auth Required:** Yes (`checkAuthenticated`, `validateObjectId`)

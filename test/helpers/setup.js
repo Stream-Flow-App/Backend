@@ -10,6 +10,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server-core');
 
 const PASSWORD = 'Correct!Pass1';
 const outbox = [];
+const removedFiles = [];
 let mongo;
 let postgres;
 let server;
@@ -51,6 +52,7 @@ async function start() {
     BREVO_API_KEY: '',
     ADMIN_EMAIL: '',
     ADMIN_PASSWORD: '',
+    CLOUDINARY_CLOUD_NAME: 'test-cloud',
   });
 
   // These two are replaced before the controllers load, so they pick up the test versions.
@@ -61,6 +63,12 @@ async function start() {
   require('../../utils/cloudinary').uploadToCloudinary = async (file) => {
     fs.rmSync(file, { force: true });
     return 'https://files.test/upload';
+  };
+
+  require('../../utils/cloudinary').cloudinary.uploader.destroy = async (id, { resource_type: type }) => {
+    if (removedFiles.trouble) throw new Error('Cloudinary is down');
+    removedFiles.push(`${type} ${id}`);
+    return { result: 'ok' };
   };
 
   const app = require('../../app');
@@ -119,4 +127,4 @@ async function makeSong(owner, { totalListenSeconds = 0, ...extra } = {}) {
   return { ...song, id: song._id };
 }
 
-module.exports = { start, stop, visitor, makeUser, makeSong, outbox, PASSWORD };
+module.exports = { start, stop, visitor, makeUser, makeSong, outbox, removedFiles, PASSWORD };
