@@ -1,16 +1,11 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { start, stop, visitor, makeUser, makeSong, removedFiles } = require('./helpers/setup');
+const { start, stop, visitor, makeUser, makeSong, removedFiles, filesRemoved } = require('./helpers/setup');
 
 const CLOUD = 'https://res.cloudinary.com/test-cloud';
 const audio = (name) => `${CLOUD}/video/upload/v17/streamflow/audio/${name}.mp3`;
 const cover = (name) => `${CLOUD}/image/upload/v17/streamflow/covers/${name}.webp`;
-const withFiles = (owner, name, more) => makeSong(owner, { audioUrl: audio(name), coverImageUrl: cover(name), ...more });
-/** The answer does not wait for Cloudinary, so the test gives it a moment. */
-const removed = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  return [...removedFiles].sort();
-};
+const withFiles = (owner, name) => makeSong(owner, { audioUrl: audio(name), coverImageUrl: cover(name) });
 
 let artist;
 let admin;
@@ -26,13 +21,13 @@ beforeEach(() => { removedFiles.length = 0; removedFiles.trouble = false; });
 test('deleting a song removes its sound and cover', async () => {
   const song = await withFiles(artist, 'own');
   assert.equal((await visitor(artist).delete(`/audios/${song._id}`)).status, 200);
-  assert.deepEqual(await removed(), ['image streamflow/covers/own', 'video streamflow/audio/own']);
+  assert.deepEqual(await filesRemoved(), ['image streamflow/covers/own', 'video streamflow/audio/own']);
 });
 
 test('a song deleted by staff loses its files too', async () => {
   const song = await withFiles(artist, 'staff');
   assert.equal((await visitor(admin).delete(`/api/admin/audios/${song._id}`)).status, 200);
-  assert.deepEqual(await removed(), ['image streamflow/covers/staff', 'video streamflow/audio/staff']);
+  assert.deepEqual(await filesRemoved(), ['image streamflow/covers/staff', 'video streamflow/audio/staff']);
 });
 
 test('a file something else still shows is kept', async () => {
@@ -45,7 +40,7 @@ test('a file something else still shows is kept', async () => {
   await db.query('UPDATE users SET profile_img = $2 WHERE id = $1', [admin._id, cover('profile')]);
   await makeSong(artist, { audioUrl: audio('song'), coverImageUrl: cover('song') });
   for (const song of songs) await visitor(artist).delete(`/audios/${song._id}`);
-  assert.deepEqual(await removed(), ['video streamflow/audio/album', 'video streamflow/audio/playlist', 'video streamflow/audio/profile']);
+  assert.deepEqual(await filesRemoved(), ['video streamflow/audio/album', 'video streamflow/audio/playlist', 'video streamflow/audio/profile']);
 });
 
 test('only files of songs in our own cloud are removed', async () => {
@@ -55,19 +50,19 @@ test('only files of songs in our own cloud are removed', async () => {
     [`${CLOUD}/video/upload/v1/streamflow/audio/../covers/x.mp3`, `${CLOUD}/image/upload/v1/samples/x.webp`],
   ];
   for (const [audioUrl, coverImageUrl] of odd) await visitor(artist).delete(`/audios/${(await makeSong(artist, { audioUrl, coverImageUrl }))._id}`);
-  assert.deepEqual(await removed(), []);
+  assert.deepEqual(await filesRemoved(), []);
 });
 
 test('nothing is removed when the delete is refused', async () => {
   const song = await withFiles(artist, 'refused');
   assert.equal((await visitor(await makeUser('artist')).delete(`/audios/${song._id}`)).status, 403);
-  assert.deepEqual(await removed(), []);
+  assert.deepEqual(await filesRemoved(), []);
 });
 
 test('the song is deleted also when Cloudinary fails', async () => {
   const song = await withFiles(artist, 'down');
   removedFiles.trouble = true;
   assert.equal((await visitor(artist).delete(`/audios/${song._id}`)).status, 200);
-  await removed();
+  await filesRemoved();
   assert.equal((await visitor(artist).get('/audios/mine?limit=100')).body.audios.some((s) => s._id === song._id), false);
 });

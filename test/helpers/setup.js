@@ -11,6 +11,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server-core');
 const PASSWORD = 'Correct!Pass1';
 const outbox = [];
 const removedFiles = [];
+const removals = [];
 let mongo;
 let postgres;
 let server;
@@ -70,6 +71,14 @@ async function start() {
     removedFiles.push(`${type} ${id}`);
     return { result: 'ok' };
   };
+  // The answer does not wait for this work, so the tests can
+  const songFiles = require('../../utils/songFiles');
+  const { removeFilesOf } = songFiles;
+  songFiles.removeFilesOf = (song) => {
+    const work = removeFilesOf(song);
+    removals.push(work);
+    return work;
+  };
 
   const app = require('../../app');
   await app.ready;
@@ -86,6 +95,12 @@ async function stop() {
   await require('../../config/postgres').close();
   await Promise.all([mongo?.stop(), postgres?.stop()]);
 }
+
+/** The files removed so far, once all the work on them has ended. */
+const filesRemoved = async () => {
+  await Promise.all(removals);
+  return [...removedFiles].sort();
+};
 
 // Every visitor gets an address of their own, so tests do not use up each other's rate limit.
 function visitor(user) {
@@ -127,4 +142,4 @@ async function makeSong(owner, { totalListenSeconds = 0, ...extra } = {}) {
   return { ...song, id: song._id };
 }
 
-module.exports = { start, stop, visitor, makeUser, makeSong, outbox, removedFiles, PASSWORD };
+module.exports = { start, stop, visitor, makeUser, makeSong, outbox, removedFiles, filesRemoved, PASSWORD };

@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "pretest": "node test/helpers/download.js",
     "test": "node --test --test-concurrency=2 \"test/*.test.js\"",
     "copy-data": "node db/copy-from-mongo.js"
   },
