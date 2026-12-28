@@ -60,10 +60,18 @@ exports.showProfile = async function (req, res) {
 };
 
 exports.editProfile = async function (req, res) {
-  const text = (value) => value?.trim() || undefined;
+  const text = (value) => (typeof value === 'string' && value.trim()) || undefined;
   // Emptied means no number. Pages opened before this change send the old words for it.
-  const phoneOf = (value) => (value === undefined ? undefined : value.trim().replace(/^No Phone Number$/, '') || null);
+  const phoneOf = (value) => (typeof value !== 'string' ? undefined : value.trim().replace(/^No Phone Number$/, '') || null);
   const changes = { name: text(req.body.name), username: text(req.body.username), phone: phoneOf(req.body.phone) };
+
+  // An older name that breaks these limits may stay, but not be replaced by another one that does
+  if (changes.name && changes.name !== req.user.name && (changes.name.length < 2 || changes.name.length > 50)) {
+    return res.status(400).json({ message: 'Name must be between 2 and 50 characters' });
+  }
+  if (changes.username && changes.username.toLowerCase() !== req.user.username && (changes.username.length < 2 || changes.username.length > 20)) {
+    return res.status(400).json({ message: 'Username must be between 2 and 20 characters' });
+  }
 
   if (req.file) {
     try {

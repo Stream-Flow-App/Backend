@@ -16,10 +16,7 @@ const cors = require("cors");
 const adminRoutes = require("./routes/admin.Routes.js");
 const userRoutes = require("./routes/user.Routes.js");
 const audioRoutes = require("./routes/audio.Routes.js");
-const adminAudioRoutes = require("./routes/admin.audio.Routes.js");
 const playlistRoutes = require("./routes/playlist.Routes.js");
-const adminPlaylistRoutes = require("./routes/admin.playlist.Routes.js");
-const moderationRoutes = require("./routes/moderation.Routes.js");
 const applicationRoutes = require("./routes/application.Routes.js");
 const notificationRoutes = require("./routes/notification.Routes.js");
 const contactRoutes = require("./routes/contact.Routes.js");
@@ -147,9 +144,6 @@ app.get("/health", (req, res) => {
 
 // Routes
 app.use("/api", adminRoutes);
-app.use("/api", adminAudioRoutes);
-app.use("/api", adminPlaylistRoutes);
-app.use("/api", moderationRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/playlists", playlistRoutes);
 app.use("/api/albums", albumRoutes);

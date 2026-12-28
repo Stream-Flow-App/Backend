@@ -52,7 +52,7 @@ test('reviewing an application is saved completely or not at all', async () => {
   const Application = require('../models/artistApplication.Model');
   const { _id } = await Application.submit(person._id, { bio: 'I sing about transactions.' });
   // The message to the person breaks a rule, so the approval and the new role must not stay either
-  await assert.rejects(Application.review(_id, admin._id, { status: 'approved', notes: '', notification: { title: 'Hi', message: 'Hi', type: 'not-a-type' } }));
+  await assert.rejects(Application.review(_id, admin, { status: 'approved', notes: '', notification: { title: 'Hi', message: 'Hi', type: 'not-a-type' } }), { code: '23514' });
   assert.equal((await Application.byUser(person._id)).status, 'pending');
   assert.equal((await require('../models/user.Model').byId(person._id)).role, 'user');
 });

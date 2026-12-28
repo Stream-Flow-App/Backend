@@ -2,11 +2,17 @@ const Playlist = require("../models/playlist.Model");
 const Album = require("../models/album.Model");
 const SavedAlbum = require("../models/savedAlbum.Model");
 const Song = require("../models/song.Model");
-const { canHear, showTo } = require("../utils/access");
+const User = require("../models/user.Model");
+const StaffAction = require("../models/staffAction.Model");
+const { db } = require("../config/postgres");
+const { STAFF, canHear, showTo, mayManage } = require("../utils/access");
 const { pageOf, textOf } = require("../utils/query");
 const { isId } = require("../utils/ids");
 
-const STAFF = ['admin', 'moderator'];
+/** The staff may change what others made, except that moderators leave admins and other moderators alone. */
+const mayEdit = async (user, list) => list.owner === user._id || (STAFF.includes(user.role) && mayManage(user, await User.byId(list.owner)));
+/** Writes down that somebody of the staff changed what another person made. */
+const noteEdit = (user, list, type) => (list.owner === user._id ? null : StaffAction.record(db, user, `edit_${type}`, { type, _id: list._id, name: list.name }));
 const SAVED = "This is a saved album. It follows the artist's album, so it cannot be changed";
 const yes = (value) => value === 'true' || value === true;
 const asList = (value) => (value === undefined || Array.isArray(value) ? value : [value].filter(Boolean));
@@ -17,6 +23,7 @@ const guard = (doing, handler) => async (req, res) => {
   try {
     await handler(req, res);
   } catch (error) {
+    if (error.isRefusal) return fail(res, error.status, error.message);
     console.error(`Error ${doing}:`, error);
     fail(res, 500, `Server error ${doing}`);
   }
@@ -79,7 +86,7 @@ const getPublicPlaylists = guard('fetching public playlists', async (req, res) =
 const getPlaylistById = guard('fetching playlist', async (req, res) => {
   if (!isId(req.params.id)) return fail(res, 400, "Invalid playlist ID");
   const playlist = await Playlist.byId(req.params.id, { owner: 'public' });
-  if (!playlist) return fail(res, 404, "Playlist not found");
+  if (!playlist || (playlist.isHidden && !STAFF.includes(req.user?.role))) return fail(res, 404, "Playlist not found");
 
   // Check if user owns it or if it's public
   if (playlist.owner._id !== req.user?._id) {
@@ -98,7 +105,7 @@ const updatePlaylist = guard('updating playlist', async (req, res) => {
   if (!playlist) return fail(res, 404, "Playlist not found");
 
   // Admins and moderators can edit any playlist
-  if (playlist.owner !== req.user._id && !STAFF.includes(req.user.role)) return fail(res, 403, "Not authorized to update this playlist");
+  if (!await mayEdit(req.user, playlist)) return fail(res, 403, "Not authorized to update this playlist");
   if (playlist.isSavedAlbum) return fail(res, 400, SAVED);
 
   await Playlist.update(id, {
@@ -107,6 +114,7 @@ const updatePlaylist = guard('updating playlist', async (req, res) => {
     isPublic: isPublic === undefined ? undefined : yes(isPublic),
     cover: req.file ? req.file.path.replace(/\\/g, '/') : coverUrl || undefined,
   }, asList(audio));
+  await noteEdit(req.user, playlist, 'playlist');
 
   res.status(200).json({ success: true, playlist: showTo(req.user, await Playlist.byId(id)) });
 });
@@ -146,10 +154,11 @@ const removeSongFromPlaylist = guard('removing song from playlist', async (req, 
   if (!isId(id) || !isId(songId)) return fail(res, 400, "Invalid playlist or song ID");
   const playlist = await Playlist.byId(id, { full: false });
   if (!playlist) return fail(res, 404, "Playlist not found");
-  if (playlist.owner !== req.user._id && !STAFF.includes(req.user.role)) return fail(res, 403, "Not authorized to modify this playlist");
+  if (!await mayEdit(req.user, playlist)) return fail(res, 403, "Not authorized to modify this playlist");
   if (playlist.isSavedAlbum) return fail(res, 400, SAVED);
 
   await Playlist.removeSong(id, songId);
+  await noteEdit(req.user, playlist, 'playlist');
   res.status(200).json({ success: true, playlist: showTo(req.user, await Playlist.byId(id)) });
 });
 
@@ -158,7 +167,7 @@ const clonePlaylist = guard('cloning playlist', async (req, res) => {
   const { id } = req.params;
   if (!isId(id)) return fail(res, 400, "Invalid playlist ID");
   const original = await Playlist.byId(id, { full: false });
-  if (!original) return fail(res, 404, "Playlist not found");
+  if (!original || original.isHidden) return fail(res, 404, "Playlist not found");
   if (!original.isPublic && original.owner !== req.user._id) return fail(res, 403, "Not authorized to clone this playlist");
   if (original.isSavedAlbum) return fail(res, 400, SAVED);
 

@@ -1,4 +1,5 @@
 const { db, tx } = require('../config/postgres');
+const { CLOSED } = require('./fields');
 const SavedAlbum = require('./savedAlbum.Model');
 
 const playlists = require('./songList')({
@@ -28,7 +29,7 @@ const library = async (user, { limit, skip }) => {
          ARRAY(SELECT e.song_id
                FROM (SELECT song_id, position FROM playlist_songs WHERE playlist_id = l.id
                      UNION ALL SELECT song_id, position FROM album_songs WHERE album_id = l.album_id AND l.available) e JOIN songs s ON s.id = e.song_id
-               WHERE (s.status = 'approved' AND NOT s.is_private) OR s.uploaded_by = $1 OR $2 ORDER BY e.position) AS audio
+               WHERE (s.status = 'approved' AND NOT s.is_private AND s.uploaded_by NOT IN ${CLOSED}) OR s.uploaded_by = $1 OR $2 ORDER BY e.position) AS audio
        FROM (SELECT id, name, cover, description, is_public, status, created_at, updated_at, source_playlist_id, NULL AS album_id, true AS available FROM playlists WHERE owner_id = $1
              UNION ALL
              SELECT id, name, cover, description, false, 'approved', created_at, updated_at, NULL, album_id, available FROM (${SavedAlbum.ROWS} WHERE v.user_id = $1) saved

@@ -565,6 +565,9 @@ paths:
                 status:
                   type: string
                   enum: [approved, pending, rejected]
+                reason:
+                  type: string
+                  description: Sent to the artist
       responses:
         '200':
           description: Status updated
@@ -593,6 +596,39 @@ paths:
         '200':
           description: Notifications marked read
 
+  /admin/actions:
+    get:
+      tags: [Admin]
+      summary: What the staff did, newest first
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: A page of actions
+        '403':
+          description: Admins only
+
+  /admin/stats:
+    get:
+      tags: [Admin]
+      summary: Count all users and songs
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Totals
+
   /admin/users/{username}/ban:
     put:
       tags: [Admin]
@@ -615,8 +651,14 @@ paths:
               required: [durationHours]
               properties:
                 durationHours:
-                  type: string
-                  example: "24"
+                  description: Whole hours, 'forever', or 0 to lift the ban
+                  oneOf:
+                    - type: integer
+                      minimum: 0
+                      maximum: 43800
+                    - type: string
+                      enum: [forever]
+                  example: 24
       responses:
         '200':
           description: User ban status updated

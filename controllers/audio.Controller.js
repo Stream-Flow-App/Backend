@@ -2,7 +2,11 @@
   const fs = require('fs');
   const Song = require('../models/song.Model');
   const { uploadToCloudinary } = require('../utils/cloudinary');
-  const { canHear } = require('../utils/access');
+  const { canHear, mayManage, STAFF } = require('../utils/access');
+  const User = require('../models/user.Model');
+  const StaffAction = require('../models/staffAction.Model');
+  const reasonOf = require('../utils/reason');
+  const { db } = require('../config/postgres');
   const { pageOf, remember } = require('../utils/query');
 
   // === Upload Audio ===
@@ -213,7 +217,9 @@
     try {
       const current = await Song.byId(req.params.id);
       if (!current) return res.status(404).json({ message: 'Audio not found.' });
-      if (current.uploadedBy !== req.user._id && !['admin', 'moderator'].includes(req.user.role)) {
+      const isStaff = STAFF.includes(req.user.role);
+      const isOwner = current.uploadedBy === req.user._id;
+      if (!isOwner && !(isStaff && mayManage(req.user, await User.byId(current.uploadedBy)))) {
         return res.status(403).json({ message: 'Forbidden. Not your audio.' });
       }
 
@@ -234,9 +240,10 @@
       }
 
       // If the artist updates the song data, it goes back to pending for moderation
-      if (current.uploadedBy === req.user._id) changes.status = 'pending';
+      if (isOwner && !isStaff) changes.status = 'pending';
 
       const audio = await Song.update(current._id, changes);
+      if (!isOwner) await StaffAction.record(db, req.user, 'edit_song', { type: 'song', _id: current._id, name: current.title });
       res.json({ message: 'Audio updated.', audio });
     } catch (err) {
       next(err);
@@ -262,7 +269,7 @@
   // === Admin Delete Audio ===
   exports.adminDeleteAudio = async (req, res, next) => {
     try {
-      if (!await Song.remove(req.params.id)) return res.status(404).json({ message: 'Audio not found.' });
+      if (!await Song.removeByStaff(req.params.id, req.user, reasonOf(req.body?.reason))) return res.status(404).json({ message: 'Audio not found.' });
       res.json({ message: 'Audio deleted by admin.' });
     } catch (err) {
       next(err);
@@ -275,47 +282,6 @@
       // Admin should see ALL audios, regardless of status
       const audios = await Song.all();
       res.json({ count: audios.length, audios });
-    } catch (err) {
-      next(err);
-    }
-  };
-
-  // === Admin Get Pending Audios ===
-  exports.getPendingAudios = async (req, res, next) => {
-    try {
-      const { page, limit, skip } = pageOf(req.query, 50);
-
-      const { songs: audios, total: totalCount } = await Song.pending({ limit, skip });
-
-      res.json({
-        count: audios.length,
-        totalCount,
-        totalPages: Math.ceil(totalCount / limit),
-        currentPage: page,
-        audios
-      });
-    } catch (err) {
-      next(err);
-    }
-  };
-
-  // === Admin Approve Audio ===
-  exports.approveAudio = async (req, res, next) => {
-    try {
-      const audio = await Song.update(req.params.id, { status: 'approved' });
-      if (!audio) return res.status(404).json({ message: 'Audio not found.' });
-      res.json({ message: 'Audio approved successfully.', audio });
-    } catch (err) {
-      next(err);
-    }
-  };
-
-  // === Admin Reject Audio ===
-  exports.rejectAudio = async (req, res, next) => {
-    try {
-      const audio = await Song.update(req.params.id, { status: 'rejected' });
-      if (!audio) return res.status(404).json({ message: 'Audio not found.' });
-      res.json({ message: 'Audio rejected successfully.', audio });
     } catch (err) {
       next(err);
     }

@@ -4,7 +4,7 @@ const idOf = (x) => String(x?._id ?? x ?? '');
 
 const canHear = (song, user) => {
   if (!song) return false;
-  if (song.status === 'approved' && !song.isPrivate) return true;
+  if (song.status === 'approved' && !song.isPrivate && !song.isHidden) return true;
   if (!user) return false;
   return STAFF.includes(user.role) || idOf(song.uploadedBy) === idOf(user);
 };
@@ -22,4 +22,7 @@ const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&
 /** Switched off by the staff, or banned for now. */
 const isSuspended = (user) => !user.isActive || (!!user.bannedUntil && new Date(user.bannedUntil) > new Date());
 
-module.exports = { canHear, showTo, escapeHtml, isSuspended };
+/** Moderators have no power over admins or other moderators, nor over what those made. Admins do, and everybody manages their own. */
+const mayManage = (viewer, owner) => viewer.role === 'admin' || owner._id === viewer._id || !STAFF.includes(owner.role);
+
+module.exports = { STAFF, canHear, showTo, escapeHtml, isSuspended, mayManage };

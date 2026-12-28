@@ -189,7 +189,7 @@ Fetches every audio file in the database regardless of visibility/privacy.
 ### 8. Admin: Delete Any Audio
 Allows an administrator to forcefully delete any audio track.
 
-- **URL:** `DELETE /admin/audio/:id`
+- **URL:** `DELETE /admin/audios/:id`
 - **Auth Required:** Yes (`checkAuthenticated`, `authorizeRoles("admin")`, `validateObjectId`)
 
 #### Responses

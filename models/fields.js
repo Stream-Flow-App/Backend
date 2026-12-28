@@ -1,9 +1,12 @@
 // Column names in the database, and the names the website already uses.
 const USER = `u.id AS "_id", u.name, u.username, u.phone, u.profile_img AS "profileImg", u.role, u.banned_until AS "bannedUntil",
-  u.token_version AS "tokenVersion", u.is_active AS "isActive", u.last_login AS "lastLogin", u.created_at AS "createdAt", u.updated_at AS "updatedAt"`;
+  u.token_version AS "tokenVersion", u.is_active AS "isActive", u.suspended_by_admin AS "suspendedByAdmin", u.last_login AS "lastLogin", u.created_at AS "createdAt", u.updated_at AS "updatedAt"`;
+
+// Accounts the staff closed. PostgreSQL looks them up once per question, not once per song.
+const CLOSED = '(SELECT id FROM users WHERE NOT is_active)';
 
 const SONG = `s.id AS "_id", s.title, s.singer, s.genre, s.category, s.duration, s.audio_url AS "audioUrl", s.cover_image_url AS "coverImageUrl",
-  s.is_private AS "isPrivate", s.status, s.listen_times AS "listenTimes", s.created_at AS "createdAt"`;
+  s.is_private AS "isPrivate", s.status, s.listen_times AS "listenTimes", s.uploaded_by IN ${CLOSED} AS "isHidden", s.created_at AS "createdAt"`;
 
 // What each reader may see about the person who owns something.
 const owner = (extra = '') => `json_build_object('_id', u.id, 'name', u.name, 'username', u.username, 'profileImg', u.profile_img${extra})`;
@@ -22,4 +25,4 @@ const setters = (columns, fields, first) => {
 /** Text for ILIKE where % and _ mean themselves. */
 const contains = (text) => `%${String(text ?? '').slice(0, 100).replace(/[\\%_]/g, '\\$&')}%`;
 
-module.exports = { USER, SONG, OWNER, setters, contains };
+module.exports = { USER, SONG, CLOSED, OWNER, setters, contains };

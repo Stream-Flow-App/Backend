@@ -1,5 +1,5 @@
 const { db, tx } = require('../config/postgres');
-const { SONG, OWNER, setters, contains } = require('./fields');
+const { SONG, OWNER, CLOSED, setters, contains } = require('./fields');
 const { isId } = require('../utils/ids');
 
 /**
@@ -8,9 +8,9 @@ const { isId } = require('../utils/ids');
  */
 module.exports = function songList({ table, songs, key, extraFields = '', extraColumns = {} }) {
   const COLUMNS = { name: 'name', description: 'description', cover: 'cover', isPublic: 'is_public', status: 'status', ...extraColumns };
-  const FIELDS = `l.id AS "_id", l.name, l.cover, l.description, l.is_public AS "isPublic", l.status, l.created_at AS "createdAt", l.updated_at AS "updatedAt"${extraFields}`;
+  const FIELDS = `l.id AS "_id", l.name, l.cover, l.description, l.is_public AS "isPublic", l.status, l.created_at AS "createdAt", l.updated_at AS "updatedAt", l.owner_id IN ${CLOSED} AS "isHidden"${extraFields}`;
   const FIRST_COVER = `(SELECT s.cover_image_url FROM ${songs} ls JOIN songs s ON s.id = ls.song_id WHERE ls.${key} = $1 ORDER BY ls.position LIMIT 1)`;
-  const PUBLIC = "l.is_public AND l.status = 'approved'";
+  const PUBLIC = `l.is_public AND l.status = 'approved' AND l.owner_id NOT IN ${CLOSED}`;
 
   /** Puts the songs of all these lists in place with one query. `full` false gives only their ids. */
   const withSongs = async (lists, full = true, client = db) => {
@@ -97,7 +97,10 @@ module.exports = function songList({ table, songs, key, extraFields = '', extraC
     byOwner: (userId, options) => paged('l.owner_id = $1', [userId], options),
     public: (page) => paged(PUBLIC, [], { owner: 'public', ...page }),
     publicByOwner: (userId) => find(`l.owner_id = $1 AND ${PUBLIC}`, [userId], { owner: 'public' }),
-    pending: (page) => paged("l.status = 'pending'", [], { owner: 'staff', ...page }),
+    /** What this person may review: a moderator gets nothing of an admin or another moderator. */
+    pendingFor: (viewer, page) => paged(
+      `l.status = 'pending' AND ($1 = 'admin' OR l.owner_id = $2 OR NOT EXISTS (SELECT 1 FROM users a WHERE a.id = l.owner_id AND a.role IN ('admin', 'moderator')))`,
+      [viewer.role, viewer._id], { owner: 'staff', ...page }),
     search: (text, page) => paged(`${PUBLIC} AND l.name ILIKE $1`, [contains(text)], { owner: 'public', full: false, ...page }),
     update: (id, fields, ids) => tx((client) => update(client, id, fields, ids)),
     remove: async (id) => (await db.query(`DELETE FROM ${table} WHERE id = $1`, [String(id)])).rowCount > 0,

@@ -2,8 +2,8 @@ const User = require('../models/user.Model');
 const hash = require('../utils/hash');
 const crypto = require('crypto');
 
-// These passwords were once written in the public code, so no account may keep using them.
-const PUBLISHED = ['Admin@123', 'Password@123', 'davidguetta123', 'password123'];
+const PUBLISHED = require('../utils/publishedPasswords');
+
 const isPublished = async (hashed) => {
   for (const old of PUBLISHED) if (await hash.comparePassword(old, hashed)) return true;
   return false;
@@ -20,7 +20,7 @@ module.exports = async function secureAdmin() {
     return;
   }
 
-  const { admins, demo } = await User.forAdminCheck();
+  const { admins, others } = await User.forAdminCheck();
   if (!admins.length) {
     if (!wanted || !process.env.ADMIN_EMAIL) {
       console.warn('There is no admin. Set ADMIN_EMAIL and ADMIN_PASSWORD to create one.');
@@ -40,8 +40,8 @@ module.exports = async function secureAdmin() {
     console.warn(wanted && main ? 'The admin password was replaced.' : `Admin "${admin.username}" was using a published password, so it was locked. Set ADMIN_PASSWORD to open the account again.`);
   }
 
-  // The demo artists were made by the seed scripts, which also had their password in the code
-  for (const user of demo) {
+  // Moderators, and the demo artists that the seed scripts made. "Forgot password" opens the account of a real person again.
+  for (const user of others) {
     if (!await isPublished(user.password)) continue;
     await User.setPassword(user._id, await hash.hashPassword(crypto.randomBytes(32).toString('hex')));
     console.warn(`"${user.username}" was using a published password, so it was locked.`);

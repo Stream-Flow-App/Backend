@@ -1,11 +1,15 @@
 const { db, tx } = require('../config/postgres');
+const StaffAction = require('./staffAction.Model');
+const Notification = require('./notification.Model');
+const refuse = require('../utils/refuse');
+const { mayManage } = require('../utils/access');
 const albums = require('./songList')({ table: 'albums', songs: 'album_songs', key: 'album_id' });
 
 /** The cover of an album `a`: its own, or the one of its first song. */
 const COVER = `COALESCE(NULLIF(a.cover, 'No Cover'),
   (SELECT s.cover_image_url FROM album_songs ls JOIN songs s ON s.id = ls.song_id WHERE ls.album_id = a.id ORDER BY ls.position LIMIT 1), 'No Cover')`;
 
-const isLive = (album) => album.isPublic && album.status === 'approved';
+const isLive = (album) => album.isPublic && album.status === 'approved' && !album.isHidden;
 
 /**
  * Albums as their artist sees them: with the edit that waits for review, or was rejected, in place of the public version.
@@ -21,7 +25,7 @@ const withDrafts = async (list, options) => {
 
 /** The album and its waiting edit. Nobody else can change either until this transaction ends. */
 const lock = async (client, id) => {
-  const read = async (where) => (await client.query(`SELECT id AS "_id", status, is_public AS "isPublic" FROM albums WHERE ${where} FOR UPDATE`, [id])).rows[0];
+  const read = async (where) => (await client.query(`SELECT id AS "_id", name, owner_id AS owner, status, is_public AS "isPublic" FROM albums WHERE ${where} FOR UPDATE`, [id])).rows[0];
   return { album: await read('id = $1 AND draft_of IS NULL'), draft: await read('draft_of = $1') };
 };
 
@@ -77,8 +81,8 @@ module.exports = {
   mine: async (userId, options) => withDrafts(await albums.find('l.owner_id = $1 AND l.draft_of IS NULL', [userId], options), options),
 
   /** New albums and edits of public ones, under the id of the album. */
-  pending: async (page) => {
-    const { items, total } = await albums.pending(page);
+  pendingFor: async (viewer, page) => {
+    const { items, total } = await albums.pendingFor(viewer, page);
     const { rows } = await db.query('SELECT id, draft_of FROM albums WHERE id = ANY($1) AND draft_of IS NOT NULL', [items.map((a) => a._id)]);
     const albumOf = new Map(rows.map((r) => [r.id, r.draft_of]));
     return { total, items: items.map((a) => ({ ...a, _id: albumOf.get(a._id) || a._id, isEdit: albumOf.has(a._id) })) };
@@ -104,12 +108,25 @@ module.exports = {
   }),
 
   /** Approves or rejects the edit that waits, or else the album itself. A rejected edit leaves the public album alone. */
-  review: (id, status) => tx(async (client) => {
+  review: (id, staff, status, reason) => tx(async (client) => {
     const { album, draft } = await lock(client, id);
     if (!album) return false;
+    const { rows: [owner] } = await client.query('SELECT id AS "_id", role FROM users WHERE id = $1', [album.owner]);
+    if (!mayManage(staff, owner)) throw refuse(403, 'You cannot manage an album of the staff.');
+    if (!draft && album.status === status) return true; // answered already
     if (status === 'approved' && draft) await publish(client, id, draft._id);
     const target = status === 'rejected' && draft?.status === 'pending' ? draft._id : id;
     await client.query('UPDATE albums SET status = $2, updated_at = now() WHERE id = $1', [target, status]);
+
+    const isEdit = !!draft && (status === 'approved' || target !== id);
+    const name = (isEdit ? draft : album).name;
+    await StaffAction.record(client, staff, status === 'approved' ? 'approve_album' : 'reject_album', { type: 'album', _id: id, name }, { ...(isEdit && { edit: true }), ...(reason && { reason }) });
+    if (owner._id !== staff._id) {
+      const what = isEdit ? `Your edit of "${name}"` : `"${name}"`;
+      await Notification.send(client, owner._id, status === 'approved'
+        ? { title: 'Album approved', message: `${what} is approved.`, type: 'success' }
+        : { title: 'Album not approved', message: `${what} was not approved.${reason ? ` Reason: ${reason}` : ''}`, type: 'warning' });
+    }
     return true;
   }),
 

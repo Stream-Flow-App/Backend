@@ -1,28 +1,38 @@
 const express = require('express');
 const router = express.Router();
-const adminController = require('../controllers/admin.Controller')
-const audioController = require('../controllers/audio.Controller');
-const albumController = require('../controllers/album.Controller');
-const {checkAuthenticated , authorizeRoles} = require('../middlewares/auth.Middleware');
-const { optionalPasswordValidator } = require('../validators/user.Validators');
+const admin = require('../controllers/admin.Controller');
+const audio = require('../controllers/audio.Controller');
+const album = require('../controllers/album.Controller');
+const moderation = require('../controllers/moderation.Controller');
+const { checkAuthenticated, authorizeRoles } = require('../middlewares/auth.Middleware');
+const { adminCreateValidator, adminUpdateValidator } = require('../validators/user.Validators');
 const { validateRequest } = require('../middlewares/validate');
 
-// admin user routes
-router.post('/admin/user' , checkAuthenticated, authorizeRoles('admin'), optionalPasswordValidator, validateRequest, adminController.createUser);
-router.get('/admin/users' , checkAuthenticated, authorizeRoles('admin', 'moderator'), adminController.getUsers);
-router.get('/admin/users/:username' , checkAuthenticated, authorizeRoles('admin', 'moderator'), adminController.getUser);
-router.put('/admin/users/:username' , checkAuthenticated, authorizeRoles('admin'), optionalPasswordValidator, validateRequest, adminController.updateUser);
-router.delete('/admin/users/:username' , checkAuthenticated, authorizeRoles('admin', 'moderator'), adminController.deactivateUser);
-router.put('/admin/users/:username/ban', checkAuthenticated, authorizeRoles('admin', 'moderator'), adminController.updateUserBan);
-router.put('/admin/users/:username/role', checkAuthenticated, authorizeRoles('admin'), adminController.updateUserRole);
+const forStaff = [checkAuthenticated, authorizeRoles('admin', 'moderator')];
+const forAdmins = [checkAuthenticated, authorizeRoles('admin')];
 
-// admin audio routes
-router.get('/admin/audios', checkAuthenticated, authorizeRoles('admin', 'moderator'), audioController.getAdminAllAudios);
-router.delete('/admin/audios/:id', checkAuthenticated, authorizeRoles('admin', 'moderator'), audioController.adminDeleteAudio);
+// overview
+router.get('/admin/stats', forStaff, admin.getStats);
+router.get('/admin/actions', forAdmins, admin.getActions);
 
-// admin album routes
-router.get('/admin/albums/pending', checkAuthenticated, authorizeRoles('admin', 'moderator'), albumController.getPendingAlbums);
-router.patch('/admin/album/:id/approve', checkAuthenticated, authorizeRoles('admin', 'moderator'), albumController.approveAlbum);
-router.patch('/admin/album/:id/reject', checkAuthenticated, authorizeRoles('admin', 'moderator'), albumController.rejectAlbum);
+// people
+router.post('/admin/user', forAdmins, adminCreateValidator, validateRequest, admin.createUser);
+router.get('/admin/users', forStaff, admin.getUsers);
+router.get('/admin/users/:username', forStaff, admin.getUser);
+router.put('/admin/users/:username', forAdmins, adminUpdateValidator, validateRequest, admin.updateUser);
+router.delete('/admin/users/:username', forStaff, admin.deactivateUser);
+router.put('/admin/users/:username/ban', forStaff, admin.updateUserBan);
+router.put('/admin/users/:username/role', forAdmins, admin.updateUserRole);
+
+// songs
+router.get('/admin/audios', forStaff, audio.getAdminAllAudios);
+router.delete('/admin/audios/:id', forStaff, audio.adminDeleteAudio);
+router.get('/moderation/audios/pending', forStaff, moderation.getPendingAudios);
+router.put('/moderation/audios/:id/status', forStaff, moderation.updateAudioStatus);
+
+// albums
+router.get('/admin/albums/pending', forStaff, album.getPendingAlbums);
+router.patch('/admin/album/:id/approve', forStaff, album.approveAlbum);
+router.patch('/admin/album/:id/reject', forStaff, album.rejectAlbum);
 
 module.exports = router;

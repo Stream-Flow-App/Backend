@@ -13,6 +13,7 @@
 - **Four roles:** listener, artist, moderator and admin. A role change works at once, even for someone already signed in.
 - **Streaming in parts:** the player asks for the part it needs, so jumping ahead never downloads the whole song.
 - **Review before release:** uploads wait for staff approval, and an artist's edit sends the song back to review.
+- **Accountable staff:** every ban, role change, review and deletion is recorded with who did it and why, and there is always an admin left.
 - **Private means private:** a hidden song gives the same answer as one that does not exist, and never shows up in lists, search or other people's playlists.
 - **Safer accounts:** single-use reset links, limits on login attempts, and a password change that signs out every other device.
 - **Playlists, albums, favourites, notifications** and artist applications.
@@ -41,7 +42,7 @@ The API opens on `http://localhost:3000`, with the reference on `/` and Swagger 
 npm test
 ```
 
-140 tests start the real API against a temporary PostgreSQL and MongoDB. They check sign-in, roles, who can hear a song, how playlists and albums are saved, and what the database promises. They need no `.env` file and never touch live data. The first run downloads a MongoDB test program. GitHub Actions runs them on every push to `main` and on every pull request.
+172 tests start the real API against a temporary PostgreSQL and MongoDB. They check sign-in, roles, who can hear a song, how playlists and albums are saved, and what the database promises. They need no `.env` file and never touch live data. The first run downloads a MongoDB test program. GitHub Actions runs them on every push to `main` and on every pull request.
 
 ## Move from the old MongoDB version
 

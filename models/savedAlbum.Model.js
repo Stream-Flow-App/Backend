@@ -1,5 +1,5 @@
 const { db } = require('../config/postgres');
-const { OWNER } = require('./fields');
+const { OWNER, CLOSED } = require('./fields');
 const Album = require('./album.Model');
 
 /**
@@ -12,7 +12,7 @@ const ROWS = `
     CASE WHEN v.available THEN v.cover ELSE 'No Cover' END AS cover,
     CASE WHEN v.available THEN v.description ELSE 'No Description' END AS description
   FROM (SELECT sa.*, a.name, a.description, ${Album.COVER} AS cover, a.updated_at,
-          (a.is_public AND a.status = 'approved') OR a.owner_id = me.id OR me.role IN ('admin', 'moderator') AS available
+          (a.is_public AND a.status = 'approved' AND a.owner_id NOT IN ${CLOSED}) OR a.owner_id = me.id OR me.role IN ('admin', 'moderator') AS available
         FROM saved_albums sa JOIN albums a ON a.id = sa.album_id JOIN users me ON me.id = sa.user_id) v`;
 exports.ROWS = ROWS;
 

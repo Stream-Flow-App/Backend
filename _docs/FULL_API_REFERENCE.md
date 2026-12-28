@@ -859,7 +859,7 @@ Base path: `/api/moderation`
 ### 6.1 Get Pending Audios
 
 > [!NOTE]
-> When accessed by a `moderator`, tracks uploaded by `admin` accounts are excluded.
+> When accessed by a `moderator`, tracks of admins and other moderators are excluded, and reviewing one answers `403`.
 
 **Endpoint:** `GET /api/moderation/audios/pending`
 **Authentication:** Required (`admin` or `moderator`)
@@ -872,7 +872,7 @@ Base path: `/api/moderation`
 **Authentication:** Required (`admin` or `moderator`)
 **Content-Type:** `application/json`
 
-**Body:** `{ "status": "approved" }` — valid values: `approved`, `rejected`, `pending`
+**Body:** `{ "status": "rejected", "reason": "Too quiet" }` — valid values: `approved`, `rejected`, `pending`. `reason` is optional. The artist gets a message.
 
 #### Response `200 OK`
 ```json
@@ -928,7 +928,7 @@ Base path: `/api/admin`
 
 **Query Params:** `search`, `page` (default: `1`), `limit` (default: `10`)
 
-> Moderators cannot see admin accounts.
+> Moderators cannot see admin accounts or phone numbers. The same holds for one user, where an admin answers `404`.
 
 ---
 
@@ -945,7 +945,7 @@ Base path: `/api/admin`
 **Authentication:** Required (`admin`)
 **Content-Type:** `application/json`
 
-**Required Fields:** `name`, `username`, `email`, `password`. Optional: `phone`.
+**Required Fields:** `name` (2 to 50), `username` (2 to 20), `email`, `password`. Optional: `phone`, `role`.
 
 ---
 
@@ -955,13 +955,13 @@ Base path: `/api/admin`
 **Authentication:** Required (`admin`)
 **Content-Type:** `application/json`
 
-**Optional Fields:** `name`, `username`, `phone`, `password`, `role`, `profileImg` (URL)
+**Optional Fields:** `name`, `username`, `phone`, `password`, `profileImg` (URL). A role is changed with 8.7.
 
 ---
 
 ### 8.5 Deactivate User
 
-Sets `isActive: false`, locking the user out.
+Sets `isActive: false`: the user is locked out, and their songs, albums and playlists are hidden.
 
 **Endpoint:** `DELETE /api/admin/users/:username`
 **Authentication:** Required (`admin` or `moderator`)
@@ -971,7 +971,7 @@ Sets `isActive: false`, locking the user out.
 ### 8.6 Ban / Unban User
 
 > [!NOTE]
-> Moderators cannot ban `admin` or other `moderator` accounts.
+> Moderators cannot ban `admin` or other `moderator` accounts, nor change a ban that an admin set. Nobody can ban, deactivate or demote themselves, so there is always an admin.
 
 **Endpoint:** `PUT /api/admin/users/:username/ban`
 **Authentication:** Required (`admin` or `moderator`)
@@ -979,9 +979,11 @@ Sets `isActive: false`, locking the user out.
 
 | `durationHours` value | Effect |
 | :--- | :--- |
-| A number (e.g. `24`) | Temporary ban for N hours |
-| `"forever"` | Permanent ban: `isActive: false`, `bannedUntil: 2099-12-31` |
+| Whole hours, `1` to `43800` | The person is locked out for that long. Their music stays |
+| `"forever"` | Permanent ban: `isActive: false`, `bannedUntil: 2099-12-31`. Their music is hidden |
 | `0` or `null` | Unban: `isActive: true`, `bannedUntil: null` |
+
+Anything else, or nothing, answers `400`. A timed ban on a deactivated account answers `409`.
 
 ---
 
@@ -990,7 +992,37 @@ Sets `isActive: false`, locking the user out.
 **Endpoint:** `PUT /api/admin/users/:username/role`
 **Authentication:** Required (`admin` only)
 
-**Body:** `{ "role": "moderator" }` — valid values: `user`, `moderator`, `admin`
+**Body:** `{ "role": "moderator" }` — valid values: `user`, `artist`, `moderator`, `admin`
+
+---
+
+### 8.8 Staff Actions
+
+Every ban, role change, review, edit and deletion by an admin or a moderator is saved together with the change itself.
+
+**Endpoint:** `GET /api/admin/actions`
+**Authentication:** Required (`admin`)
+
+**Query Params:** `page` (default: `1`), `limit` (default: `20`)
+
+#### Response `200 OK`
+```json
+{
+  "actions": [
+    { "_id": "...", "staff": "sara", "staffRole": "moderator", "action": "ban_user", "targetType": "user", "targetName": "omar", "details": { "hours": 24 }, "createdAt": "..." }
+  ],
+  "totalActions": 1, "totalPages": 1, "currentPage": 1
+}
+```
+
+---
+
+### 8.9 Totals
+
+**Endpoint:** `GET /api/admin/stats`
+**Authentication:** Required (`admin` or `moderator`)
+
+Returns `{ "users": 22, "audios": 55 }`.
 
 ---
 
@@ -1007,38 +1039,18 @@ Returns all audio tracks regardless of status.
 
 ---
 
-### 9.2 Get Pending Audios (Admin)
+### 9.2 Delete Any Audio
 
-**Endpoint:** `GET /api/admin/audios/pending`
+**Endpoint:** `DELETE /api/admin/audios/:id`
 **Authentication:** Required (`admin` or `moderator`)
+
+**Body (optional):** `{ "reason": "Copyright" }`. The artist gets a message with the reason. Moderators cannot delete songs of admins or other moderators (`403`).
+
+> Pending songs are reviewed with the Moderation API, section 6.
 
 ---
 
-### 9.3 Approve Audio
-
-**Endpoint:** `PATCH /api/admin/audio/:id/approve`
-**Authentication:** Required (`admin` or `moderator`)
-**Middlewares:** `validateObjectId`
-
----
-
-### 9.4 Reject Audio
-
-**Endpoint:** `PATCH /api/admin/audio/:id/reject`
-**Authentication:** Required (`admin` or `moderator`)
-**Middlewares:** `validateObjectId`
-
----
-
-### 9.5 Force Delete Any Audio (Admin)
-
-**Endpoint:** `DELETE /api/admin/audio/:id`
-**Authentication:** Required (`admin` or `moderator`)
-**Middlewares:** `validateObjectId`
-
----
-
-### 9.6 Get Pending Albums
+### 9.3 Get Pending Albums
 
 **Endpoint:** `GET /api/admin/albums/pending`
 **Authentication:** Required (`admin` or `moderator`)
@@ -1054,14 +1066,14 @@ Returns all audio tracks regardless of status.
 
 ---
 
-### 9.7 Approve Album
+### 9.4 Approve Album
 
 **Endpoint:** `PATCH /api/admin/album/:id/approve`
 **Authentication:** Required (`admin` or `moderator`)
 
 ---
 
-### 9.8 Reject Album
+### 9.5 Reject Album
 
 **Endpoint:** `PATCH /api/admin/album/:id/reject`
 **Authentication:** Required (`admin` or `moderator`)
@@ -1196,6 +1208,8 @@ Sets the album's `status` to `"rejected"`. The album will not appear publicly.
 | `GET` | `/api/notifications` | Required | Get my notifications |
 | `PATCH` | `/api/notifications/read-all` | Required | Mark all notifications read |
 | `PATCH` | `/api/notifications/:id/read` | Required | Mark one notification read |
+| `GET` | `/api/admin/stats` | admin/mod | Count all users and songs |
+| `GET` | `/api/admin/actions` | admin | What the staff did, newest first |
 | `GET` | `/api/admin/users` | admin/mod | List all users (paginated) |
 | `GET` | `/api/admin/users/:username` | admin/mod | Get specific user |
 | `POST` | `/api/admin/user` | admin | Create user |
@@ -1204,10 +1218,7 @@ Sets the album's `status` to `"rejected"`. The album will not appear publicly.
 | `PUT` | `/api/admin/users/:username/ban` | admin/mod | Ban or unban user |
 | `PUT` | `/api/admin/users/:username/role` | admin | Change user role |
 | `GET` | `/api/admin/audios` | admin/mod | Get all audios |
-| `GET` | `/api/admin/audios/pending` | admin/mod | Get pending audios |
-| `PATCH` | `/api/admin/audio/:id/approve` | admin/mod | Approve audio |
-| `PATCH` | `/api/admin/audio/:id/reject` | admin/mod | Reject audio |
-| `DELETE` | `/api/admin/audio/:id` | admin/mod | Force delete any audio |
+| `DELETE` | `/api/admin/audios/:id` | admin/mod | Force delete any audio |
 | `GET` | `/api/admin/albums/pending` | admin/mod | Get pending albums (paginated) |
 | `PATCH` | `/api/admin/album/:id/approve` | admin/mod | Approve album |
 | `PATCH` | `/api/admin/album/:id/reject` | admin/mod | Reject album |

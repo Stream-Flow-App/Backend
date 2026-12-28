@@ -105,9 +105,9 @@ Ensuring high-quality, safe content requires a strict ingestion pipeline.
    - The audio and optimized image are streamed to **Cloudinary** via `cloudinary.uploader.upload_stream`.
 3. **System (Database):** An `Audio` document is created with references to the Cloudinary URLs. Crucially, the document's `status` defaults to `pending`.
 4. **Actor (Admin/Moderator):** Navigates to the Admin Dashboard's Moderation Tab.
-5. **System (API - `GET /api/admin/moderation`):** Fetches all audios where `status === 'pending'`.
+5. **System (API - `GET /api/moderation/audios/pending`):** Fetches all audios where `status === 'pending'`.
 6. **Actor (Admin/Moderator):** Reviews the track and clicks "Approve".
-7. **System (API - `PATCH /api/admin/moderation/audio/:id/approve`):** Updates the DB status to `approved`. The song is now fully indexed and visible in global searches.
+7. **System (API - `PUT /api/moderation/audios/:id/status`):** Updates the DB status to `approved`. The song is now fully indexed and visible in global searches.
 
 ### 5.2 Workflow: Analytics & Granular Playback Engine
 Providing artists with accurate metrics without inflating play counts (e.g., from a user seeking through a song).

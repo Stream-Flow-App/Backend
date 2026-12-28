@@ -1,11 +1,18 @@
 const Album = require("../models/album.Model");
 const Song = require("../models/song.Model");
-const { canHear, showTo } = require("../utils/access");
+const User = require("../models/user.Model");
+const StaffAction = require("../models/staffAction.Model");
+const { db } = require("../config/postgres");
+const { STAFF, canHear, showTo, mayManage } = require("../utils/access");
 const { uploadToCloudinary } = require('../utils/cloudinary');
 const { pageOf, textOf } = require("../utils/query");
 const { isId } = require("../utils/ids");
+const reasonOf = require("../utils/reason");
 
-const STAFF = ['admin', 'moderator'];
+/** The staff may change what others made, except that moderators leave admins and other moderators alone. */
+const mayEdit = async (user, list) => list.owner === user._id || (STAFF.includes(user.role) && mayManage(user, await User.byId(list.owner)));
+/** Writes down that somebody of the staff changed what another person made. */
+const noteEdit = (user, list, type) => (list.owner === user._id ? null : StaffAction.record(db, user, `edit_${type}`, { type, _id: list._id, name: list.name }));
 /** An artist's edit is reviewed before others see it. */
 const editing = (user, album) => ({ isOwner: album.owner === user._id, needsReview: !STAFF.includes(user.role) });
 /** The album as this person edits it: its artist sees the edit that waits for review. */
@@ -22,6 +29,7 @@ const guard = (doing, handler) => async (req, res) => {
   try {
     await handler(req, res);
   } catch (error) {
+    if (error.isRefusal) return fail(res, error.status, error.message);
     console.error(`Error ${doing}:`, error);
     fail(res, 500, `Server error ${doing}`);
   }
@@ -68,7 +76,7 @@ const getPublicAlbums = guard('fetching public albums', async (req, res) => {
 const getAlbumById = guard('fetching album', async (req, res) => {
   if (!isId(req.params.id)) return fail(res, 400, "Invalid album ID");
   let album = await Album.byId(req.params.id, { owner: 'public' });
-  if (!album) return fail(res, 404, "Album not found");
+  if (!album || (album.isHidden && !STAFF.includes(req.user?.role))) return fail(res, 404, "Album not found");
 
   // Check if user owns it or if it's public
   if (album.owner._id === req.user?._id) {
@@ -89,7 +97,7 @@ const updateAlbum = guard('updating album', async (req, res) => {
   if (!album) return fail(res, 404, "Album not found");
 
   // Admins and moderators can edit any album
-  if (album.owner !== req.user._id && !STAFF.includes(req.user.role)) return fail(res, 403, "Not authorized to update this album");
+  if (!await mayEdit(req.user, album)) return fail(res, 403, "Not authorized to update this album");
 
   const songs = asList(audio)?.filter(isId);
   await Album.update(id, {
@@ -98,6 +106,7 @@ const updateAlbum = guard('updating album', async (req, res) => {
     isPublic: isPublic === undefined ? undefined : yes(isPublic),
     cover: await coverOf(req),
   }, songs?.length ? songs : undefined, editing(req.user, album));
+  await noteEdit(req.user, album, 'album');
 
   res.status(200).json({ success: true, album: await afterEdit(req.user, id) });
 });
@@ -136,22 +145,23 @@ const removeSongFromAlbum = guard('removing song from album', async (req, res) =
   if (!isId(id) || !isId(songId)) return fail(res, 400, "Invalid album or song ID");
   const album = await Album.byId(id, { full: false });
   if (!album) return fail(res, 404, "Album not found");
-  if (album.owner !== req.user._id && !STAFF.includes(req.user.role)) return fail(res, 403, "Not authorized to modify this album");
+  if (!await mayEdit(req.user, album)) return fail(res, 403, "Not authorized to modify this album");
 
   await Album.removeSong(id, songId, editing(req.user, album));
+  await noteEdit(req.user, album, 'album');
   res.status(200).json({ success: true, album: await afterEdit(req.user, id) });
 });
 
 // === Admin Get Pending Albums ===
 const getPendingAlbums = guard('fetching pending albums', async (req, res) => {
   const { page, limit, skip } = pageOf(req.query, 50);
-  const { items: albums, total } = await Album.pending({ limit, skip });
+  const { items: albums, total } = await Album.pendingFor(req.user, { limit, skip });
   res.json({ success: true, count: albums.length, totalCount: total, totalPages: Math.ceil(total / limit), currentPage: page, albums });
 });
 
 const review = (status, doing) => guard(`${doing} album`, async (req, res) => {
   const { id } = req.params;
-  if (!isId(id) || !await Album.review(id, status)) return fail(res, 404, 'Album not found.');
+  if (!isId(id) || !await Album.review(id, req.user, status, reasonOf(req.body?.reason))) return fail(res, 404, 'Album not found.');
   res.json({ success: true, message: `Album ${status} successfully.`, album: await Album.byId(id, { full: false }) });
 });
 const approveAlbum = review('approved', 'approving');

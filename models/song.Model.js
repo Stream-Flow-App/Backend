@@ -1,9 +1,13 @@
-const { db } = require('../config/postgres');
-const { SONG, OWNER, setters } = require('./fields');
+const { db, tx } = require('../config/postgres');
+const { SONG, OWNER, CLOSED, setters } = require('./fields');
+const StaffAction = require('./staffAction.Model');
+const Notification = require('./notification.Model');
+const refuse = require('../utils/refuse');
+const { mayManage } = require('../utils/access');
 
 const COLUMNS = { title: 'title', singer: 'singer', genre: 'genre', isPrivate: 'is_private', coverImageUrl: 'cover_image_url', status: 'status' };
 const FULL = `${SONG}, s.total_listen_seconds AS "totalListenSeconds"`;
-const PUBLIC = "s.status = 'approved' AND NOT s.is_private";
+const PUBLIC = `s.status = 'approved' AND NOT s.is_private AND s.uploaded_by NOT IN ${CLOSED}`;
 
 const list = async (where, values, { owner = 'public', fields = FULL, limit = null, skip = 0, order = 's.created_at DESC, s.id DESC' } = {}) => {
   const n = values.length;
@@ -78,9 +82,46 @@ exports.public = ({ text, genre, category, artist }, { limit, skip }) => {
 exports.byOwner = (userId, page) => paged('s.uploaded_by = $1', [userId], page);
 exports.publicByOwner = (userId) => list(`s.uploaded_by = $1 AND ${PUBLIC}`, [userId]);
 exports.all = () => list('true', [], { owner: 'staff', order: 's.created_at, s.id' });
-exports.pending = (page) => paged("s.status = 'pending'", [], { ...page, owner: 'staff' });
-/** Moderators do not review what an admin uploaded. */
-exports.pendingFor = (role) => list(`s.status = 'pending' AND ($1 <> 'moderator' OR NOT EXISTS (SELECT 1 FROM users a WHERE a.id = s.uploaded_by AND a.role = 'admin'))`, [role], { owner: 'review' });
+/** Songs this person may review: a moderator gets none of an admin or another moderator. */
+exports.pendingFor = (viewer) => list(
+  `s.status = 'pending' AND ($1 = 'admin' OR s.uploaded_by = $2 OR NOT EXISTS (SELECT 1 FROM users a WHERE a.id = s.uploaded_by AND a.role IN ('admin', 'moderator')))`,
+  [viewer.role, viewer._id], { owner: 'review' });
+
+/** The song and its owner, held until the transaction ends. Null when there is none. */
+const lockFor = async (client, id, staff) => {
+  const { rows } = await client.query(
+    `SELECT s.id AS "_id", s.title AS name, s.status, u.id AS "ownerId", u.role FROM songs s JOIN users u ON u.id = s.uploaded_by WHERE s.id = $1 FOR UPDATE OF s`, [String(id)]);
+  if (!rows.length) return null;
+  if (!mayManage(staff, { _id: rows[0].ownerId, role: rows[0].role })) throw refuse(403, 'You cannot manage a song of the staff.');
+  return { ...rows[0], type: 'song' };
+};
+const because = (reason) => (reason ? ` Reason: ${reason}` : '');
+
+/** The answer, the record of it and the message to the artist are saved together. */
+exports.review = async (id, staff, status, reason) => {
+  const found = await tx(async (client) => {
+    const song = await lockFor(client, id, staff);
+    if (!song || song.status === status) return song;
+    await client.query('UPDATE songs SET status = $2 WHERE id = $1', [song._id, status]);
+    await StaffAction.record(client, staff, { approved: 'approve_song', rejected: 'reject_song', pending: 'reopen_song' }[status], song, reason ? { reason } : {});
+    if (status !== 'pending' && song.ownerId !== staff._id) {
+      await Notification.send(client, song.ownerId, status === 'approved'
+        ? { title: 'Song approved', message: `"${song.name}" is approved.`, type: 'success' }
+        : { title: 'Song not approved', message: `"${song.name}" was not approved.${because(reason)}`, type: 'warning' });
+    }
+    return song;
+  });
+  return found && exports.byId(id);
+};
+
+exports.removeByStaff = (id, staff, reason) => tx(async (client) => {
+  const song = await lockFor(client, id, staff);
+  if (!song) return false;
+  await client.query('DELETE FROM songs WHERE id = $1', [song._id]);
+  await StaffAction.record(client, staff, 'delete_song', song, reason ? { reason } : {});
+  if (song.ownerId !== staff._id) await Notification.send(client, song.ownerId, { title: 'Song removed', message: `"${song.name}" was removed by the StreamFlow team.${because(reason)}`, type: 'warning' });
+  return true;
+});
 
 /** Adds or removes a favourite. Null when there is no such song. */
 exports.toggleFavorite = async (userId, songId) => {

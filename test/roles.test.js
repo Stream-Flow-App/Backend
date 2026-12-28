@@ -13,16 +13,13 @@ after(stop);
 
 // Open to moderators and admins.
 const STAFF = [
+  ['get', '/api/admin/stats'],
   ['get', '/api/admin/users'],
   ['get', '/api/admin/users/nobody'],
   ['delete', '/api/admin/users/nobody'],
   ['put', '/api/admin/users/nobody/ban'],
   ['get', '/api/admin/audios'],
-  ['get', '/api/admin/audios/pending'],
   ['delete', `/api/admin/audios/${ID}`],
-  ['delete', `/api/admin/audio/${ID}`],
-  ['patch', `/api/admin/audio/${ID}/approve`],
-  ['patch', `/api/admin/audio/${ID}/reject`],
   ['get', '/api/admin/albums/pending'],
   ['patch', `/api/admin/album/${ID}/approve`],
   ['patch', `/api/admin/album/${ID}/reject`],
@@ -34,6 +31,7 @@ const STAFF = [
 
 // Open to admins only.
 const ADMIN = [
+  ['get', '/api/admin/actions'],
   ['post', '/api/admin/user'],
   ['put', '/api/admin/users/nobody'],
   ['put', '/api/admin/users/nobody/role'],
@@ -74,9 +72,10 @@ test('a role change works at once, even with a token made before it', async () =
 
 test('a moderator cannot ban an admin or another moderator', async () => {
   const other = await makeUser('moderator');
-  for (const target of [people.admin, other]) {
+  // For a moderator, admins do not exist
+  for (const [target, status] of [[people.admin, 404], [other, 403]]) {
     const res = await visitor(people.moderator).put(`/api/admin/users/${target.username}/ban`).send({ durationHours: 24 });
-    assert.equal(res.status, 403);
+    assert.equal(res.status, status);
   }
 });
 
@@ -122,8 +121,24 @@ test('a moderator cannot deactivate an admin or another moderator', async () => 
   const other = await makeUser('moderator');
   const user = await makeUser();
   const remove = (who, target) => visitor(who).delete(`/api/admin/users/${target.username}`);
-  assert.equal((await remove(people.moderator, people.admin)).status, 403);
+  assert.equal((await remove(people.moderator, people.admin)).status, 404);
   assert.equal((await remove(people.moderator, other)).status, 403);
   assert.equal((await remove(people.moderator, user)).status, 200);
   assert.equal((await remove(people.admin, other)).status, 200);
+});
+
+test('a profile name that is too short or too long is refused politely', async () => {
+  const session = visitor(await makeUser());
+  for (const bad of [{ name: 'a' }, { name: 'x'.repeat(51) }, { username: 'a' }, { username: 'x'.repeat(21) }]) {
+    assert.equal((await session.put('/api/users/profile').send(bad)).status, 400);
+  }
+  assert.equal((await session.put('/api/users/profile').send({ name: ['a'], phone: 5 })).status, 200);
+});
+
+test('a message from the staff reaches only the person it is for', async () => {
+  const [artist, other] = [await makeUser('artist'), await makeUser('artist')];
+  const song = await makeSong(artist, { status: 'pending' });
+  await visitor(people.moderator).put(`/api/moderation/audios/${song._id}/status`).send({ status: 'rejected' });
+  assert.equal((await visitor(artist).get('/api/notifications')).body.notifications.length, 1);
+  assert.equal((await visitor(other).get('/api/notifications')).body.notifications.length, 0);
 });
