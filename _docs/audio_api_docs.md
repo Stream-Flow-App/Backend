@@ -140,7 +140,7 @@ Edits the metadata or cover art of an existing song. Users can only update their
 | `genre` | string | No | The new genre. |
 | `singer` | string/array | No | The artists, as in the upload. |
 | `isPrivate` | boolean| No | Visibility toggle. |
-| `cover` | file | No | A new cover art image to replace the old one. |
+| `cover` | file | No | A new cover art image. The old one leaves Cloudinary, unless something else still shows it. |
 
 #### Responses
 - `200 OK` - Audio updated successfully.

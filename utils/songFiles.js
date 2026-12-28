@@ -14,7 +14,7 @@ const isUsed = async (id) => (await db.query(
        OR EXISTS (SELECT 1 FROM playlists WHERE position($1 IN cover) > 0)
        OR EXISTS (SELECT 1 FROM users WHERE position($1 IN profile_img) > 0) AS used`, [id])).rows[0].used;
 
-/** Removes the files of a deleted song that nothing else shows. A failure is only logged: the song is gone already. */
+/** Removes the files a song no longer has, unless something else shows them. A failure is only logged: the song is saved or gone already. */
 exports.removeFilesOf = (song) => Promise.all([song.audioUrl, song.coverImageUrl].map(async (url) => {
   const file = fileAt(url);
   try {

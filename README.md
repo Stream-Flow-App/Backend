@@ -42,7 +42,7 @@ The API opens on `http://localhost:3000`, with the reference on `/` and Swagger 
 npm test
 ```
 
-208 tests start the real API against a temporary PostgreSQL and MongoDB. They check sign-in, roles, who can hear a song, how playlists and albums are saved, and what the database promises. They need no `.env` file and never touch live data. The first run downloads a MongoDB test program. GitHub Actions runs them on every push to `main` and on every pull request.
+212 tests start the real API against a temporary PostgreSQL and MongoDB. They check sign-in, roles, who can hear a song, how playlists and albums are saved, and what the database promises. They need no `.env` file and never touch live data. The first run downloads a MongoDB test program. GitHub Actions runs them on every push to `main` and on every pull request.
 
 ## Move from the old MongoDB version
 

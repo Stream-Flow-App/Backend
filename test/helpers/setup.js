@@ -12,6 +12,7 @@ const PASSWORD = 'Correct!Pass1';
 const outbox = [];
 const removedFiles = [];
 const removals = [];
+const uploads = { url: 'https://files.test/upload', trouble: false };
 let mongo;
 let postgres;
 let server;
@@ -62,8 +63,9 @@ async function start() {
     outbox.push({ to, subject, html, replyTo });
   };
   require('../../utils/cloudinary').uploadToCloudinary = async (file) => {
+    if (uploads.trouble) throw new Error('Cloudinary is down');
     fs.rmSync(file, { force: true });
-    return 'https://files.test/upload';
+    return uploads.url;
   };
 
   require('../../utils/cloudinary').cloudinary.uploader.destroy = async (id, { resource_type: type }) => {
@@ -142,4 +144,4 @@ async function makeSong(owner, { totalListenSeconds = 0, ...extra } = {}) {
   return { ...song, id: song._id };
 }
 
-module.exports = { start, stop, visitor, makeUser, makeSong, outbox, removedFiles, filesRemoved, PASSWORD };
+module.exports = { start, stop, visitor, makeUser, makeSong, outbox, uploads, removedFiles, filesRemoved, PASSWORD };

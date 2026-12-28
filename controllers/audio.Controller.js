@@ -239,7 +239,13 @@
       // If the artist updates the song data, it goes back to pending for moderation
       if (isOwner && !isStaff) changes.status = 'pending';
 
-      const audio = await Song.update(current._id, changes);
+      let audio;
+      try {
+        audio = await Song.update(current._id, changes);
+      } finally {
+        // The old cover goes when the edit is saved, the new one when it is not
+        if (changes.coverImageUrl) removeFilesOf({ coverImageUrl: audio ? current.coverImageUrl : changes.coverImageUrl });
+      }
       if (!isOwner) await StaffAction.record(db, req.user, 'edit_song', { type: 'song', _id: current._id, name: current.title });
       res.json({ message: 'Audio updated.', audio });
     } catch (err) {
