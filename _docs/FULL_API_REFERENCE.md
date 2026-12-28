@@ -352,9 +352,9 @@ The track `status` defaults to **`pending`** for Artists (requires admin/mod app
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `title` | String | Yes | Min 3 chars |
-| `genre` | String | Yes | Genre name |
-| `duration` | Number | Yes | Duration in **seconds** |
-| `singer` | String | Yes | Artist name(s) |
+| `genre` | String | Yes | Genre names, split at commas |
+| `duration` | Number | Yes | Length in **milliseconds** |
+| `singer` | String or list | Yes | Artist names, split at commas |
 | `category` | String | No | `song` (default), `podcast`, `audiobook` |
 | `album` | String | No | Album name |
 | `isPrivate` | Boolean | No | Defaults to `false` |

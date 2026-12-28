@@ -1,11 +1,14 @@
 const mongoose = require('mongoose');
 const { db, tx } = require('../config/postgres');
+const names = require('../models/songNames');
 
 const id = (value) => (value ? String(value) : null);
 const text = (value, otherwise) => (typeof value === 'string' && value.trim() ? value : otherwise);
 /** Each id once, at the place where it came first. */
 const once = (ids) => [...new Set((ids || []).map(id))];
 const atLeastZero = (value) => Math.max(0, Number(value) || 0);
+/** The first songs had their length in seconds, later ones in milliseconds. */
+const inMs = (length) => (Number(length) > 10000 ? Number(length) : (Number(length) || 0) * 1000);
 
 /**
  * Copies the old MongoDB data into empty PostgreSQL tables. It never changes or deletes the old data.
@@ -53,19 +56,19 @@ module.exports = async function copyFromMongo() {
       };
     }));
 
-    const genreKey = (name) => name.toLowerCase().replace(/[\s-]+/g, '');
-    const genres = new Map();
-    for (const s of songs) if (!genres.has(genreKey(s.genre))) genres.set(genreKey(s.genre), s.genre.trim());
-    await add('genres', { name: 'text' }, [...genres.values()].map((name) => ({ name })));
-
     await add('songs', {
-      id: 'text', title: 'text', singer: 'text', genre: 'text', category: 'text', duration: 'double precision', audio_url: 'text', cover_image_url: 'text',
+      id: 'text', title: 'text', category: 'text', duration: 'double precision', audio_url: 'text', cover_image_url: 'text',
       is_private: 'boolean', status: 'text', uploaded_by: 'text', listen_times: 'integer', total_listen_seconds: 'double precision', created_at: 'timestamptz',
     }, songs.map((s) => ({
-      id: id(s._id), title: s.title, singer: s.singer.trim().replace(/\s+/g, ' '), genre: genres.get(genreKey(s.genre)), category: s.category || 'song', duration: Number(s.duration) || 0,
+      id: id(s._id), title: s.title, category: s.category || 'song', duration: inMs(s.duration),
       audio_url: s.audioUrl, cover_image_url: s.coverImageUrl, is_private: !!s.isPrivate, status: s.status || 'pending', uploaded_by: id(s.uploadedBy),
       listen_times: Math.round(atLeastZero(s.listenTimes)), total_listen_seconds: atLeastZero(s.totalListenSeconds), created_at: dates(s).created_at,
     })), exists('users', 'uploaded_by'));
+    const copied = new Set((await client.query('SELECT id FROM songs')).rows.map((r) => r.id));
+    for (const s of songs.filter((one) => copied.has(id(one._id)))) {
+      await names.link(client, id(s._id), 'artists', await names.read('artists', s.singer || 'Unknown Artist', client));
+      await names.link(client, id(s._id), 'genres', await names.read('genres', s.genre || 'Unknown Genre', client));
+    }
 
     // The date keeps the order in which the songs were liked
     const start = Date.now();

@@ -1,5 +1,5 @@
 const { db, tx } = require('../config/postgres');
-const { SONG, OWNER, CLOSED, setters, contains } = require('./fields');
+const { SONG, withText, OWNER, CLOSED, setters, contains } = require('./fields');
 const { isId } = require('../utils/ids');
 
 /**
@@ -21,7 +21,7 @@ module.exports = function songList({ table, songs, key, extraFields = '', extraC
       [lists.map((l) => l._id)],
     );
     const byList = new Map(lists.map((l) => [l._id, []]));
-    for (const { listId, ...song } of rows) byList.get(listId).push(full ? song : song._id);
+    for (const { listId, ...song } of rows) byList.get(listId).push(full ? withText(song) : song._id);
     return lists.map((l) => ({ ...l, audio: byList.get(l._id) }));
   };
 

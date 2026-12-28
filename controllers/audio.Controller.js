@@ -23,25 +23,20 @@
         return res.status(400).json({ message: 'Title and genre are required.' });
       }
 
-      // ✅ Correct singer parsing
-      //rewrite it to turn the array into string has names and splitted by ','
-      let singers = '';
-      if (Array.isArray(singer)) {
-        singers = singer.join(',');
-      } else if (typeof singer === 'string') {
-        singers = singer;
-      }
-
-      if (!singers || singers.length === 0) {
-        return res.status(400).json({ message: 'At least one singer is required.' });
-      }
-
       if (!duration || isNaN(duration) || duration <= 0) {
         return res.status(400).json({ message: 'Valid duration is required.' });
       }
 
       const audioFile = req.files.audio[0];
       const coverFile = req.files.cover[0];
+      const about = { title: title.trim(), genre, singer, duration: Number(duration), uploadedBy: req.user._id };
+
+      try {
+        await Song.refuseRepeat(about);
+      } catch (refusal) {
+        for (const file of [audioFile, coverFile]) fs.rm(file.path, { force: true }, () => {});
+        throw refusal;
+      }
 
       let cloudAudioUrl = `/uploads/audio/${audioFile.filename}`;
       let cloudCoverUrl = `/uploads/audio/${coverFile.filename}`;
@@ -54,14 +49,10 @@
       }
 
       const audio = await Song.create({
-        title: title.trim(),
-        genre: genre.trim(),
+        ...about,
         isPrivate: isPrivate === 'true',
-        singer: singers,
         audioUrl: cloudAudioUrl,
         coverImageUrl: cloudCoverUrl,
-        uploadedBy: req.user._id,
-        duration: Number(duration),
         status: (req.user.role === 'admin' || req.user.role === 'moderator') ? 'approved' : 'pending'
       });
 
@@ -226,9 +217,9 @@
       const { title, genre, isPrivate, singer } = req.body;
       const changes = {
         title: title?.trim() || undefined,
-        genre: genre?.trim() || undefined,
+        genre: genre || undefined,
         isPrivate: isPrivate === undefined ? undefined : isPrivate === 'true' || isPrivate === true,
-        singer: (Array.isArray(singer) ? singer.join(',') : singer) || undefined,
+        singer: singer || undefined,
       };
 
       if (req.files?.cover?.length) {

@@ -1,11 +1,12 @@
 const { db, tx } = require('../config/postgres');
-const { SONG, OWNER, CLOSED, setters } = require('./fields');
+const { SONG, withText, OWNER, CLOSED, setters } = require('./fields');
 const StaffAction = require('./staffAction.Model');
 const Notification = require('./notification.Model');
+const names = require('./songNames');
 const refuse = require('../utils/refuse');
 const { mayManage } = require('../utils/access');
 
-const COLUMNS = { title: 'title', singer: 'singer', genre: 'genre', isPrivate: 'is_private', coverImageUrl: 'cover_image_url', status: 'status' };
+const COLUMNS = { title: 'title', isPrivate: 'is_private', coverImageUrl: 'cover_image_url', status: 'status' };
 const FULL = `${SONG}, s.total_listen_seconds AS "totalListenSeconds"`;
 const PUBLIC = `s.status = 'approved' AND NOT s.is_private AND s.uploaded_by NOT IN ${CLOSED}`;
 
@@ -18,7 +19,7 @@ const list = async (where, values, { owner = 'public', fields = FULL, limit = nu
      ORDER BY ${order}`,
     [...values, limit, skip],
   );
-  return rows;
+  return rows.map(withText);
 };
 const count = async (where, values) => (await db.query(`SELECT count(*)::int AS n FROM songs s WHERE ${where}`, values)).rows[0].n;
 const paged = async (where, values, options) => {
@@ -26,37 +27,51 @@ const paged = async (where, values, options) => {
   return { songs, total };
 };
 
-exports.byId = async (id) => (await db.query(`SELECT ${FULL}, s.uploaded_by AS "uploadedBy" FROM songs s WHERE s.id = $1`, [String(id)])).rows[0] || null;
+exports.byId = async (id, client = db) => (await client.query(`SELECT ${FULL}, s.uploaded_by AS "uploadedBy" FROM songs s WHERE s.id = $1`, [String(id)])).rows.map(withText)[0] || null;
 
 /** Several songs in the order they were asked for, for the player's queue. */
 exports.byIds = async (ids) => {
   const { rows } = await db.query(`SELECT ${SONG}, s.uploaded_by AS "uploadedBy" FROM unnest($1::text[]) WITH ORDINALITY AS wanted(id, place) JOIN songs s ON s.id = wanted.id ORDER BY place`, [ids]);
-  return rows;
+  return rows.map(withText);
 };
 
-/** The genre as it is already written, so another spelling does not become another genre. A new one is added. */
-const genreOf = async (name) => (await db.query(
-  'INSERT INTO genres (name) VALUES ($1) ON CONFLICT (genre_key(name)) DO UPDATE SET name = genres.name RETURNING name', [String(name).trim()])).rows[0].name;
-const tidy = (text) => String(text).trim().replace(/\s+/g, ' ');
+/** A song this person already has: the same title, artists and length. A refused one may be tried again. */
+const isRepeat = async (client, { title, duration, uploadedBy }, artists) => (await client.query(
+  `SELECT 1 FROM songs s WHERE s.uploaded_by = $1 AND name_key(s.title) = name_key($2) AND abs(s.duration - $3) < 2000 AND s.status <> 'rejected'
+   AND ARRAY(SELECT name_key(name) FROM song_artists WHERE song_id = s.id ORDER BY 1) = ARRAY(SELECT DISTINCT name_key(n) FROM unnest($4::text[]) n ORDER BY 1)`,
+  [uploadedBy, title, duration, artists])).rowCount > 0;
+const REPEATED = 'You already uploaded this song.';
 
-exports.create = async (song) => {
-  const { rows } = await db.query(
-    `INSERT INTO songs AS s (title, singer, genre, duration, audio_url, cover_image_url, is_private, status, uploaded_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${FULL}, s.uploaded_by AS "uploadedBy"`,
-    [song.title, tidy(song.singer), await genreOf(song.genre), song.duration, song.audioUrl, song.coverImageUrl, song.isPrivate, song.status, song.uploadedBy],
+/** Checked before the files are sent to the cloud, so a repeat costs nothing. create() checks again. */
+exports.refuseRepeat = async (song) => {
+  const artists = await names.read('artists', song.singer);
+  await names.read('genres', song.genre);
+  if (await isRepeat(db, song, artists)) throw refuse(409, REPEATED);
+};
+
+exports.create = (song) => tx(async (client) => {
+  const [artists, genres] = [await names.read('artists', song.singer, client), await names.read('genres', song.genre, client)];
+  // One upload of a person at a time, so a double click cannot pass the check twice
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('upload:' || $1))", [song.uploadedBy]);
+  if (await isRepeat(client, song, artists)) throw refuse(409, REPEATED);
+  const { rows } = await client.query(
+    `INSERT INTO songs (title, duration, audio_url, cover_image_url, is_private, status, uploaded_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [song.title, song.duration, song.audioUrl, song.coverImageUrl, song.isPrivate, song.status, song.uploadedBy],
   );
-  return rows[0];
-};
+  await names.link(client, rows[0].id, 'artists', artists);
+  await names.link(client, rows[0].id, 'genres', genres);
+  return exports.byId(rows[0].id, client);
+});
 
-exports.update = async (id, fields) => {
-  const clean = { ...fields };
-  if (clean.genre !== undefined) clean.genre = await genreOf(clean.genre);
-  if (clean.singer !== undefined) clean.singer = tidy(clean.singer);
-  const { sql, values } = setters(COLUMNS, clean, 2);
-  if (!sql.length) return exports.byId(id);
-  const { rows } = await db.query(`UPDATE songs s SET ${sql.join(', ')} WHERE s.id = $1 RETURNING ${FULL}, s.uploaded_by AS "uploadedBy"`, [String(id), ...values]);
-  return rows[0] || null;
-};
+exports.update = (id, { singer, genre, ...fields }) => tx(async (client) => {
+  const { sql, values } = setters(COLUMNS, fields, 2);
+  // The row is locked even when only names change, so two edits cannot mix their names
+  const { rowCount } = await client.query(sql.length ? `UPDATE songs SET ${sql.join(', ')} WHERE id = $1` : 'SELECT 1 FROM songs WHERE id = $1 FOR UPDATE', [String(id), ...values]);
+  if (!rowCount) return null;
+  if (singer !== undefined) await names.link(client, String(id), 'artists', await names.read('artists', singer, client));
+  if (genre !== undefined) await names.link(client, String(id), 'genres', await names.read('genres', genre, client));
+  return exports.byId(id, client);
+});
 
 /** Also takes the song out of every album, playlist and favourites list. */
 exports.remove = async (id) => (await db.query('DELETE FROM songs WHERE id = $1', [String(id)])).rowCount > 0;
@@ -88,12 +103,15 @@ const matching = async (where, filters, words, { limit, skip }) => {
   return { songs: [...best, ...rest], total };
 };
 
+const linkedTo = (table) => (n) => `EXISTS (SELECT 1 FROM song_${table} l WHERE l.song_id = s.id AND l.name = (SELECT name FROM ${table} WHERE name_key(name) = name_key($${n})))`;
+const FILTERS = { genre: linkedTo('genres'), artist: linkedTo('artists'), category: (n) => `s.category = lower($${n})` };
+
 /** Songs anyone may hear. "all" and nothing both mean no filter. */
-exports.public = ({ text, genre, category, artist }, page) => {
-  const pick = (value) => (value && value !== 'all' ? String(value).toLowerCase() : null);
-  const where = `${PUBLIC} AND ($1::text IS NULL OR s.genre = (SELECT name FROM genres WHERE genre_key(name) = genre_key($1))) AND ($2::text IS NULL OR lower(s.category) = $2) AND ($3::text IS NULL OR lower(s.singer) = $3)`;
-  const filters = [pick(genre), pick(category), pick(artist)];
-  return text ? matching(where, filters, wordsOf(text), page) : paged(where, filters, { fields: SONG, ...page });
+exports.public = ({ text, ...asked }, page) => {
+  const used = Object.keys(FILTERS).filter((name) => asked[name] && asked[name] !== 'all');
+  const values = used.map((name) => String(asked[name]));
+  const where = [PUBLIC, ...used.map((name, i) => FILTERS[name](i + 1))].join(' AND ');
+  return text ? matching(where, values, wordsOf(text), page) : paged(where, values, { fields: SONG, ...page });
 };
 
 exports.byOwner = (userId, page) => paged('s.uploaded_by = $1', [userId], page);

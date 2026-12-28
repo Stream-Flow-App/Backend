@@ -62,8 +62,9 @@ test('a banned owner cannot play their own private song', async () => {
 test('hidden songs stay out of the public list, search and artist page', async () => {
   const singer = `Hushed${process.pid}`;
   const shown = await makeSong(people.artist, { title: 'Shown', singer });
+  let hiddenLength = 60000;
   for (const fields of [{ isPrivate: true }, { status: 'pending' }, { status: 'rejected' }]) {
-    await makeSong(people.artist, { title: 'Hidden', singer, ...fields });
+    await makeSong(people.artist, { title: 'Hidden', singer, duration: (hiddenLength += 5000), ...fields });
   }
   const list = await visitor().get('/audios?limit=100');
   const search = await visitor().get(`/audios/search?q=${singer}`);

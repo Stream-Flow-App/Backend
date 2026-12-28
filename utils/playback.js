@@ -16,10 +16,12 @@ const forPlayer = (song) => ({
   id: song._id,
   title: song.title,
   singer: song.singer,
+  artists: song.artists,
   artist: song.singer, // the name the player uses
   audioUrl: webPath(song.audioUrl),
   coverImageUrl: webPath(song.coverImageUrl),
   genre: song.genre,
+  genres: song.genres,
   category: song.category,
   duration: song.duration,
   uploadedBy: song.uploadedBy,

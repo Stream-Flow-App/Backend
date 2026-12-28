@@ -73,7 +73,7 @@ test('nobody but this server can read the tables', async () => {
   await db.query('CREATE ROLE anon; GRANT USAGE ON SCHEMA public TO anon; GRANT ALL ON ALL TABLES IN SCHEMA public TO anon;');
   await tx(async (client) => {
     await client.query('SET LOCAL ROLE anon');
-    for (const table of ['users', 'sessions', 'songs', 'saved_albums', 'genres', 'notifications']) {
+    for (const table of ['users', 'sessions', 'songs', 'saved_albums', 'genres', 'artists', 'song_artists', 'song_genres', 'notifications']) {
       assert.equal((await client.query(`SELECT 1 FROM ${table}`)).rowCount, 0, table);
     }
   });
@@ -112,7 +112,7 @@ test('a genre is one row, however people write it', async () => {
 
   await db.query("UPDATE genres SET name = 'Trip Hop' WHERE name = 'Trip-Hop'"); // renamed once, right everywhere
   assert.equal((await Song.byId(made[2]._id)).genre, 'Trip Hop');
-  await assert.rejects(db.query("UPDATE songs SET genre = 'Unknown to us' WHERE id = $1", [made[0]._id]), { code: '23503' });
+  await assert.rejects(db.query("UPDATE song_genres SET name = 'Unknown to us' WHERE song_id = $1", [made[0]._id]), { code: '23503' });
   await assert.rejects(db.query("INSERT INTO genres (name) VALUES ('triphop')"), { code: '23505' });
 });
 
@@ -143,7 +143,7 @@ test('the copy from MongoDB keeps ids, order and links, and leaves out what poin
   const report = await copyFromMongo();
 
   assert.deepEqual(report.songs, { found: 3, copied: 2 });
-  assert.deepEqual((await db.query('SELECT DISTINCT genre, singer FROM songs')).rows, [{ genre: 'G', singer: 'S' }]);
+  assert.deepEqual((await db.query('SELECT DISTINCT g.name AS genre, a.name AS singer, duration FROM songs JOIN song_genres g ON g.song_id = id JOIN song_artists a ON a.song_id = id')).rows, [{ genre: 'G', singer: 'S', duration: 10000 }]);
   assert.equal((await db.query('SELECT phone FROM users')).rows[0].phone, null);
   assert.deepEqual(await songsOf('album_songs', 'album_id', String(album)), [String(b), String(a)]);
   const { rows: [saved] } = await db.query('SELECT album_id FROM saved_albums WHERE id = $1', [String(copy)]);

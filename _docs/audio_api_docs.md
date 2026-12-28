@@ -36,9 +36,9 @@ Uploads a new song, including the audio file itself and its cover art.
 |-------|------|----------|-------------|
 | `title` | string | Yes | The song title. |
 | `genre` | string | Yes | The genre of the song. |
-| `singer` | string/array | Yes | Array or comma-separated string of singers. |
+| `singer` | string/array | Yes | The artists: a text split at commas, or a list of whole names. Up to 10. |
 | `isPrivate` | boolean| No | If true, only the uploader can see/play the song. |
-| `duration` | number | Yes | Duration of the audio track in seconds. |
+| `duration` | number | Yes | Length of the audio track in milliseconds. |
 | `audio` | file | Yes | The `.mp3` or `.wav` audio file. |
 | `cover` | file | Yes | The cover art image file. |
 
@@ -61,7 +61,7 @@ Retrieves public songs with server-side pagination and filtering.
 | `limit` | number | 50 | Number of results per page. |
 | `genre` | string | 'all' | Filter by a specific genre. |
 | `category` | string | 'all' | Filter by category (`song`, `podcast`, `audiobook`). |
-| `artist` | string | 'all' | Filter by a specific artist (exact match of singer array). |
+| `artist` | string | 'all' | Songs that link to this artist, also when they share the song. |
 | `album` | string | 'all' | Filter by a specific album. |
 
 #### Responses
@@ -137,7 +137,7 @@ Edits the metadata or cover art of an existing song. Users can only update their
 |-------|------|----------|-------------|
 | `title` | string | No | The new song title. |
 | `genre` | string | No | The new genre. |
-| `singer` | string | No | JSON stringified array of singers. |
+| `singer` | string/array | No | The artists, as in the upload. |
 | `isPrivate` | boolean| No | Visibility toggle. |
 | `cover` | file | No | A new cover art image to replace the old one. |
 
@@ -222,9 +222,10 @@ Image processing middleware running `sharp`. It intercepts the `cover` image sav
 
 ### Upload & Save Logic (`uploadAudio`)
 The audio upload controller handles several complex data formatting and validation steps before saving to the database:
-1. **Singer Parsing:** The frontend can send the `singer` field as a string or an array. The controller standardizes this by flattening arrays and joining them into a comma-separated string before saving.
-2. **Path Construction:** Unlike typical setups, the `audioUrl` and `coverImageUrl` fields are constructed using the absolute server path (`${__dirname}/../uploads/audio/...`). This ensures the `fs` module can locate the files easily during streaming.
-3. **Database Write:** A new `Audio` document is instantiated and linked to the `req.user._id` (the uploader). The audio metadata, including the parsed `duration`, is written alongside the file paths.
+1. **Names:** An artist or genre is one row, whatever the case, accents, spaces or hyphens. Songs come back with `artists` and `genres` as lists, and with `singer` and `genre` as one text.
+2. **Repeats:** The same title, artists and length from the same person gets `409`. A rejected song may be uploaded again.
+3. **Path Construction:** Unlike typical setups, the `audioUrl` and `coverImageUrl` fields are constructed using the absolute server path (`${__dirname}/../uploads/audio/...`). This ensures the `fs` module can locate the files easily during streaming.
+4. **Database Write:** A new `Audio` document is instantiated and linked to the `req.user._id` (the uploader). The audio metadata, including the parsed `duration`, is written alongside the file paths.
 
 ### Streaming Logic (`streamAudio`)
 To prevent the server from loading massive `.mp3` or `.wav` files into RAM, the streaming endpoint implements a highly optimized chunked-transfer mechanism using HTTP `Range` headers:
