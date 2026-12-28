@@ -34,3 +34,6 @@ The `/_docs/` folder contains comprehensive documentation for the system's endpo
 1. `npm install`
 2. Create a `.env` file referencing `.env.example`
 3. `npm run dev` (uses nodemon)
+
+## Tests
+`npm test` starts the real API against a temporary MongoDB and checks sign-in, roles and who can hear a song. It needs no `.env` file and never touches live data. The first run downloads a MongoDB test binary.
