@@ -1,10 +1,13 @@
 const hash = require("../utils/hash");
 const User = require("../models/user.Model");
+const Session = require("../models/session.Model");
 const jwt = require('../utils/jwt');
 const { sendEmail } = require("../utils/sendEmail");
 const cookieHelper = require('../utils/cookie');
 const { uploadToCloudinary } = require('../utils/cloudinary');
-const { canHear, escapeHtml } = require('../utils/access');
+const { escapeHtml } = require('../utils/access');
+const { lastPlayback } = require('../utils/playback');
+const { isTaken } = require('../config/postgres');
 
 // Constants
 const HTTP_STATUS = {
@@ -68,70 +71,9 @@ const handleError = (res, statusCode, message, error = null) => {
 const normalizeEmail = (email) => email?.toLowerCase().trim();
 
 /**
- * Normalizes a stored file path (possibly absolute) to a web-relative URL.
- * Old uploads stored absolute filesystem paths; newer ones store relative paths.
- */
-const normalizeFilePath = (filePath) => {
-  if (!filePath) return filePath;
-  // If it's already a relative web path, return as-is
-  if (filePath.startsWith('/uploads/') || filePath.startsWith('/assets/')) return filePath;
-  // Extract the relative part from an absolute path
-  const uploadsIndex = filePath.indexOf('/uploads/');
-  if (uploadsIndex !== -1) return filePath.substring(uploadsIndex);
-  return filePath;
-};
-
-/**
- * Helper to transform populated lastPlayback into frontend-ready format
- */
-const formatLastPlayback = (lastPlayback, user) => {
-  if (!lastPlayback?.songId || typeof lastPlayback.songId !== 'object' || !canHear(lastPlayback.songId, user)) return null;
-  const song = lastPlayback.songId;
-
-  const formattedQueue = (lastPlayback.queue || []).map(qSong => {
-    if (!qSong || typeof qSong !== 'object' || !canHear(qSong, user)) return null;
-    return {
-      _id: qSong._id,
-      id: qSong._id,
-      title: qSong.title,
-      singer: qSong.singer,
-      artist: qSong.singer,
-      audioUrl: normalizeFilePath(qSong.audioUrl),
-      coverImageUrl: normalizeFilePath(qSong.coverImageUrl),
-      genre: qSong.genre,
-      category: qSong.category,
-      duration: qSong.duration,
-      uploadedBy: qSong.uploadedBy,
-      status: qSong.status,
-      isPrivate: qSong.isPrivate,
-    };
-  }).filter(Boolean);
-
-  return {
-    currentTime: lastPlayback.currentTime || 0,
-    queue: formattedQueue,
-    songId: {
-      _id: song._id,
-      id: song._id,
-      title: song.title,
-      singer: song.singer,
-      artist: song.singer, // alias for normalizeSong on frontend
-      audioUrl: normalizeFilePath(song.audioUrl),
-      coverImageUrl: normalizeFilePath(song.coverImageUrl),
-      genre: song.genre,
-      category: song.category,
-      duration: song.duration,
-      uploadedBy: song.uploadedBy,
-      status: song.status,
-      isPrivate: song.isPrivate,
-    }
-  };
-};
-
-/**
  * Helper function to create user data object for responses
  */
-const createUserData = (user) => ({
+const createUserData = async (user) => ({
   id: user._id,
   name: user.username,
   username: user.username,
@@ -139,7 +81,7 @@ const createUserData = (user) => ({
   role: user.role,
   profileImg: user.profileImg,
   createdAt: user.createdAt,
-  lastPlayback: formatLastPlayback(user.lastPlayback, user)
+  lastPlayback: await lastPlayback(user)
 });
 
 /**
@@ -186,19 +128,8 @@ const checkExistingAuth = async (accessToken, req) => {
 
   try {
     const decoded = jwt.verifyToken(accessToken, "access");
-    const user = await User.findById(decoded.id).populate({
-      path: 'lastPlayback.songId',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate',
-      populate: {
-        path: 'uploadedBy',
-        model: 'User',
-        select: 'username profileImg'
-      }
-    }).populate({
-      path: 'lastPlayback.queue',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate'
-    });
-    
+    const user = await User.byId(decoded.id);
+
     if (!user || !user.isActive || !jwt.isCurrent(decoded, user)) {
       return { isLoggedIn: false };
     }
@@ -206,11 +137,7 @@ const checkExistingAuth = async (accessToken, req) => {
     const deviceInfo = getDeviceInfo(req);
     
     // Check if there's an active session for this device
-    const activeSession = user.sessions.find(session => 
-      session.ip === deviceInfo.ip && 
-      session.device === deviceInfo.device &&
-      session.expires > new Date()
-    );
+    const activeSession = await Session.forDevice(user._id, deviceInfo);
 
     if (activeSession) {
       return { isLoggedIn: true, user, sessionId: activeSession._id };
@@ -221,42 +148,6 @@ const checkExistingAuth = async (accessToken, req) => {
     console.error("Access token verification failed:", error.message);
     return { isLoggedIn: false };
   }
-};
-
-/**
- * Helper function to create or update session
- */
-const createOrUpdateSession = async (user, refreshToken, deviceInfo) => {
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
-
-  // Find existing session for this device/IP
-  const existingSessionIndex = user.sessions.findIndex(session => 
-    session.ip === deviceInfo.ip && 
-    session.device === deviceInfo.device
-  );
-
-  const sessionData = {
-    token: refreshToken,
-    expires: expiresAt,
-    device: deviceInfo.device,
-    os: deviceInfo.os,
-    browser: deviceInfo.browser,
-    ip: deviceInfo.ip
-  };
-
-  if (existingSessionIndex !== -1) {
-    // Update existing session
-    user.sessions[existingSessionIndex] = sessionData;
-  } else {
-    // Add new session
-    user.sessions.push(sessionData);
-  }
-
-  // Clean up expired sessions
-  user.sessions = user.sessions.filter(session => session.expires > new Date());
-  
-  await user.save();
-  return sessionData;
 };
 
 /**
@@ -275,13 +166,13 @@ exports.register = async (req, res) => {
     const trimmedUsername = username.trim();
 
     // Check for existing email
-    const existingEmail = await User.findOne({ email: normalizedEmail });
+    const existingEmail = await User.byEmail(normalizedEmail);
     if (existingEmail) {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.EMAIL_IN_USE);
     }
 
     // Check for existing username
-    const existingUsername = await User.findOne({ username: trimmedUsername });
+    const existingUsername = await User.byUsername(trimmedUsername);
     if (existingUsername) {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.USERNAME_IN_USE);
     }
@@ -289,33 +180,24 @@ exports.register = async (req, res) => {
     // Hash password
     const hashedPassword = await hash.hashPassword(password);
 
-    // Create new user
-    const newUser = new User({
-      name: trimmedUsername,
-      username: trimmedUsername,
-      email: normalizedEmail,
-      password: hashedPassword,
-    });
-
     // Handle profile image if provided
+    let profileImg;
     if (req.file) {
       try {
-        const cloudUrl = await uploadToCloudinary(req.file.path, 'streamflow/profiles', 'image');
-        newUser.profileImg = cloudUrl;
+        profileImg = await uploadToCloudinary(req.file.path, 'streamflow/profiles', 'image');
       } catch (err) {
         console.error("Cloudinary upload failed during registration:", err);
       }
     }
 
     // A name proves nothing, so songs and the artist role are only given by the staff.
-    await newUser.save();
+    const newUser = await User.create({ name: trimmedUsername, username: trimmedUsername, email: normalizedEmail, password: hashedPassword, profileImg });
 
     const accessToken = jwt.generateAccessToken(newUser);
     const refreshToken = jwt.generateRefreshToken(newUser);
 
     // Get device info and create session
-    const deviceInfo = getDeviceInfo(req);
-    await createOrUpdateSession(newUser, refreshToken, deviceInfo);
+    await Session.save(newUser._id, refreshToken, getDeviceInfo(req));
 
     // Set only access token in cookies (refresh token is stored in DB)
     cookieHelper.setAccessTokenCookie(res, accessToken);
@@ -325,11 +207,15 @@ exports.register = async (req, res) => {
         MESSAGES.USER_CREATED,
         1,
         { accessToken },
-        createUserData(newUser)
+        await createUserData(newUser)
       )
     );
 
   } catch (error) {
+    // Two people can ask for the same name at the same moment
+    if (isTaken(error)) {
+      return handleError(res, HTTP_STATUS.BAD_REQUEST, error.constraint === 'users_email_key' ? MESSAGES.EMAIL_IN_USE : MESSAGES.USERNAME_IN_USE);
+    }
     return handleError(res, HTTP_STATUS.INTERNAL_SERVER_ERROR, MESSAGES.INTERNAL_ERROR, error);
   }
 };
@@ -347,7 +233,7 @@ exports.login = async (req, res) => {
       return res.status(HTTP_STATUS.OK).json({ 
         message: MESSAGES.ALREADY_LOGGED_IN, 
         loggedIn: true,
-        data: createUserData(authCheck.user)
+        data: await createUserData(authCheck.user)
       });
     }
 
@@ -359,23 +245,7 @@ exports.login = async (req, res) => {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.INVALID_CREDENTIALS);
     }
 
-    const normalizedEmail = normalizeEmail(email);
-
-    // Find user by email or username
-    const user = await User.findOne({
-      $or: [{ email: normalizedEmail }, { username: email.trim() }]
-    }).select("+password").populate({
-      path: 'lastPlayback.songId',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate',
-      populate: {
-        path: 'uploadedBy',
-        model: 'User',
-        select: 'username profileImg'
-      }
-    }).populate({
-      path: 'lastPlayback.queue',
-      select: 'title singer audioUrl coverImageUrl genre category duration uploadedBy status isPrivate'
-    });
+    const user = await User.byLogin(email);
 
     // Validate user and password
     if (!user || !(await hash.comparePassword(password, user.password))) {
@@ -396,20 +266,18 @@ exports.login = async (req, res) => {
     // Create session with refresh token if remember me is checked
     if (remember) {
       const refreshToken = jwt.generateRefreshToken(user);
-      const deviceInfo = getDeviceInfo(req);
-      await createOrUpdateSession(user, refreshToken, deviceInfo);
+      await Session.save(user._id, refreshToken, getDeviceInfo(req));
     }
 
     // Update last login
-    user.lastLogin = new Date();
-    await user.save();
+    await User.update(user._id, { lastLogin: new Date() });
 
     return res.status(HTTP_STATUS.OK).json(
       createResponse(
         MESSAGES.LOGGED_IN_SUCCESS,
         1,
         { accessToken: newAccessToken },
-        createUserData(user)
+        await createUserData(user)
       )
     );
 
@@ -429,12 +297,7 @@ exports.forgetPassword = async (req, res) => {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.INVALID_EMAIL);
     }
 
-    const normalizedEmail = normalizeEmail(email);
-
-    // Find user by email or username
-    const user = await User.findOne({
-      $or: [{ username: normalizedEmail }, { email: normalizedEmail }]
-    }).select("+email +password");
+    const user = await User.byLogin(email);
 
     // The same answer whether the account exists or not, and the link goes only to its owner's inbox
     const answer = createResponse(MESSAGES.RESET_LINK_SENT);
@@ -484,7 +347,7 @@ exports.resetPassword = async (req, res) => {
 
     // Verify reset token
     const { id } = jwt.decode(token) || {};
-    const user = id && await User.findById(id).select("+password");
+    const user = id && await User.byId(id, { secrets: true });
     if (!user) {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.INVALID_TOKEN);
     }
@@ -495,11 +358,8 @@ exports.resetPassword = async (req, res) => {
       return handleError(res, HTTP_STATUS.BAD_REQUEST, MESSAGES.PASSWORD_SAME);
     }
 
-    // Update password and clear all sessions (security measure)
-    user.password = await hash.hashPassword(password);
-    user.sessions = []; // Clear all sessions when password is reset
-    user.tokenVersion += 1; // and stop the tokens already handed out
-    await user.save();
+    // Every device has to sign in again
+    await User.setPassword(user._id, await hash.hashPassword(password));
 
     // Clear reset cookie and access token
     cookieHelper.clearResetCookie(res);
@@ -535,7 +395,7 @@ exports.refreshAccessToken = async (req, res) => {
       return handleError(res, HTTP_STATUS.UNAUTHORIZED, MESSAGES.INVALID_ACCESS_TOKEN);
     }
     
-    const user = await User.findById(decoded.id);
+    const user = await User.byId(decoded.id);
     if (!user || !user.isActive || !jwt.isCurrent(decoded, user)) {
       return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
     }
@@ -543,11 +403,7 @@ exports.refreshAccessToken = async (req, res) => {
     const deviceInfo = getDeviceInfo(req);
     
     // Find active session for this device
-    const activeSession = user.sessions.find(session => 
-      session.ip === deviceInfo.ip && 
-      session.device === deviceInfo.device &&
-      session.expires > new Date()
-    );
+    const activeSession = await Session.forDevice(user._id, deviceInfo);
 
     if (!activeSession) {
       return handleError(res, HTTP_STATUS.FORBIDDEN, MESSAGES.INVALID_ACCESS_TOKEN);
@@ -558,8 +414,7 @@ exports.refreshAccessToken = async (req, res) => {
       jwt.verifyToken(activeSession.token, 'refresh');
     } catch (error) {
       // Remove invalid session
-      user.sessions = user.sessions.filter(s => s._id.toString() !== activeSession._id.toString());
-      await user.save();
+      await Session.remove(user._id, activeSession._id);
       return handleError(res, HTTP_STATUS.FORBIDDEN, MESSAGES.INVALID_ACCESS_TOKEN);
     }
 
@@ -568,8 +423,7 @@ exports.refreshAccessToken = async (req, res) => {
     cookieHelper.setAccessTokenCookie(res, newAccessToken);
 
     // Update session expiry
-    activeSession.expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    await user.save();
+    await Session.extend(activeSession._id);
 
     return res.status(HTTP_STATUS.OK).json(
       createResponse(
@@ -595,18 +449,7 @@ exports.logout = async (req, res) => {
     if (accessToken) {
       try {
         const decoded = jwt.verifyToken(accessToken, 'access');
-        const user = await User.findById(decoded.id);
-        
-        if (user) {
-          const deviceInfo = getDeviceInfo(req);
-          
-          // Remove session for this specific device
-          user.sessions = user.sessions.filter(session => 
-            !(session.ip === deviceInfo.ip && session.device === deviceInfo.device)
-          );
-          
-          await user.save();
-        }
+        await Session.removeDevice(decoded.id, getDeviceInfo(req));
       } catch (error) {
         console.error("Error during logout session cleanup:", error.message);
       }
@@ -636,15 +479,14 @@ exports.logoutAllDevices = async (req, res) => {
     }
 
     const decoded = jwt.verifyToken(accessToken, 'access');
-    const user = await User.findById(decoded.id);
+    const user = await User.byId(decoded.id);
     
     if (!user || !jwt.isCurrent(decoded, user)) {
       return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
     }
 
     // Clear all sessions
-    user.sessions = [];
-    await user.save();
+    await Session.removeAll(user._id);
 
     // Clear access token cookie
     cookieHelper.clearAuthCookies(res);
@@ -673,20 +515,13 @@ exports.getActiveSessions = async (req, res) => {
     }
 
     const decoded = jwt.verifyToken(accessToken, 'access');
-    const user = await User.findById(decoded.id);
+    const user = await User.byId(decoded.id);
     
     if (!user || !user.isActive) {
       return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
     }
 
-    // Filter out expired sessions and clean them up
-    const activeSessions = user.sessions.filter(session => session.expires > new Date());
-    
-    // Update user if expired sessions were found
-    if (activeSessions.length !== user.sessions.length) {
-      user.sessions = activeSessions;
-      await user.save();
-    }
+    const activeSessions = await Session.active(user._id);
 
     // Return sessions without the actual tokens for security
     const sessionData = activeSessions.map(session => ({
@@ -729,22 +564,16 @@ exports.logoutDevice = async (req, res) => {
     }
 
     const decoded = jwt.verifyToken(accessToken, 'access');
-    const user = await User.findById(decoded.id);
+    const user = await User.byId(decoded.id);
     
     if (!user || !jwt.isCurrent(decoded, user)) {
       return handleError(res, HTTP_STATUS.NOT_FOUND, MESSAGES.USER_NOT_FOUND);
     }
 
-    // Remove specific session
-    const initialSessionCount = user.sessions.length;
-    user.sessions = user.sessions.filter(session => session._id.toString() !== sessionId);
-    
-    if (user.sessions.length === initialSessionCount) {
+    if (!await Session.remove(user._id, sessionId)) {
       return handleError(res, HTTP_STATUS.NOT_FOUND, "Session not found!");
     }
 
-    await user.save();
-    
     return res.status(HTTP_STATUS.OK).json({ 
       message: "Device logged out successfully." 
     });
@@ -768,7 +597,7 @@ exports.changePassword = async (req, res) => {
     }
 
     // checkAuthenticated leaves the password out, so it is read again here
-    const user = req.user && await User.findById(req.user._id).select('+password');
+    const user = req.user && await User.byId(req.user._id, { secrets: true });
     if (!user) {
       return res.status(401).json({ message: "Not authenticated!" });
     }
@@ -782,17 +611,9 @@ exports.changePassword = async (req, res) => {
       return res.status(400).json({ message: "Incorrect current password." });
     }
 
-    // Hash new password
-    const hashedPassword = await hash.hashPassword(newPassword);
-    
-    // Update password
-    user.password = hashedPassword;
-    
     // Other devices have to log in again. This one gets a new token and stays signed in.
-    user.sessions = [];
-    user.tokenVersion += 1;
-    await user.save();
-    cookieHelper.setAccessTokenCookie(res, jwt.generateAccessToken(user));
+    const updated = await User.setPassword(user._id, await hash.hashPassword(newPassword));
+    cookieHelper.setAccessTokenCookie(res, jwt.generateAccessToken(updated));
 
     return res.status(200).json({ message: "Password changed successfully." });
   } catch (error) {

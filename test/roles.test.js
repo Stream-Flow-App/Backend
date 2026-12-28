@@ -106,7 +106,7 @@ test('an approved application makes the person an artist', async () => {
   const review = await visitor(people.moderator).patch(`/api/applications/admin/${application._id}/review`).send({ status: 'approved' });
   assert.equal(review.status, 200);
   const User = require('../models/user.Model');
-  assert.equal((await User.findById(user._id)).role, 'artist');
+  assert.equal((await User.byId(user._id)).role, 'artist');
 });
 
 test('only the owner can delete a song, and only the owner or staff can edit it', async () => {

@@ -78,7 +78,7 @@ test('a public playlist leaves out songs the visitor may not hear', async () => 
   const Playlist = require('../models/playlist.Model');
   const open = await makeSong(people.artist);
   const hidden = await makeSong(people.artist, { isPrivate: true });
-  const playlist = await Playlist.create({ name: 'Mixed', owner: people.artist._id, isPublic: true, audio: [open._id, hidden._id] });
+  const playlist = await Playlist.create(people.artist._id, { name: 'Mixed', isPublic: true }, [open._id, hidden._id]);
   const songs = async (who) => (await who.get(`/api/playlists/${playlist._id}`)).body.playlist.audio.map((s) => s._id);
   assert.deepEqual(await songs(visitor()), [open.id]);
   assert.deepEqual(await songs(visitor(people.artist)), [open.id, hidden.id]);
@@ -86,7 +86,7 @@ test('a public playlist leaves out songs the visitor may not hear', async () => 
 
 test('a private playlist opens only for its owner', async () => {
   const Playlist = require('../models/playlist.Model');
-  const playlist = await Playlist.create({ name: 'Mine', owner: people.user._id });
+  const playlist = await Playlist.create(people.user._id, { name: 'Mine' });
   assert.equal((await visitor().get(`/api/playlists/${playlist._id}`)).status, 403);
   assert.equal((await visitor(people.artist).get(`/api/playlists/${playlist._id}`)).status, 403);
   assert.equal((await visitor(people.user).get(`/api/playlists/${playlist._id}`)).status, 200);
@@ -95,7 +95,7 @@ test('a private playlist opens only for its owner', async () => {
 test('nobody can add a song they may not hear to a playlist', async () => {
   const Playlist = require('../models/playlist.Model');
   const hidden = await makeSong(people.artist, { isPrivate: true });
-  const playlist = await Playlist.create({ name: 'Mine', owner: people.user._id });
+  const playlist = await Playlist.create(people.user._id, { name: 'Mine' });
   const res = await visitor(people.user).post(`/api/playlists/${playlist._id}/songs`).send({ songId: hidden.id });
   assert.equal(res.status, 404);
 });

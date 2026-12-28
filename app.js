@@ -25,10 +25,9 @@ const notificationRoutes = require("./routes/notification.Routes.js");
 const contactRoutes = require("./routes/contact.Routes.js");
 const albumRoutes = require("./routes/album.Routes.js");
 
-// Connect to database
-connectDB();
-
 const app = express();
+// The server starts to answer once this is done
+app.ready = connectDB();
 // The host puts one proxy in front. Without this, every visitor shares one address and one rate limit.
 app.set("trust proxy", 1);
 const swaggerDocument = YAML.load(path.join(__dirname, "swagger.yaml"));

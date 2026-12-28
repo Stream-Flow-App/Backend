@@ -12,15 +12,11 @@ const canHear = (song, user) => {
 // A playlist or an album without the songs this person may not hear.
 const showTo = (user, list) => {
   if (!list) return list;
-  const plain = typeof list.toObject === 'function' ? list.toObject() : { ...list };
+  const plain = { ...list };
   plain.audio = (plain.audio || []).filter((song) => song && (song.audioUrl === undefined || canHear(song, user)));
   return plain;
 };
 
-// What one person may see about another. Never tokens, addresses or devices.
-const PUBLIC_PROFILE = 'name username profileImg role isActive createdAt';
-
-const safePattern = (text) => String(text ?? '').slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-module.exports = { canHear, showTo, PUBLIC_PROFILE, safePattern, escapeHtml };
+module.exports = { canHear, showTo, escapeHtml };

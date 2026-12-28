@@ -12,7 +12,7 @@ This document is the official, comprehensive API Reference for the StreamFlow ba
 
 ## 🛡️ Architecture & Security
 
-StreamFlow is built on **Node.js / Express.js**, using **MongoDB (Mongoose)** for data persistence.
+StreamFlow is built on **Node.js / Express.js**, using **PostgreSQL** for all related data and **MongoDB** for where each player stopped.
 
 ### Security Middlewares
 
@@ -22,7 +22,7 @@ StreamFlow is built on **Node.js / Express.js**, using **MongoDB (Mongoose)** fo
 | `authorizeRoles(...roles)` | Restricts access by user role (`user`, `artist`, `moderator`, `admin`). | `403 Forbidden` |
 | `validateRequest` | Catches `express-validator` errors and halts the request. | `400 Bad Request` |
 | `optimizeImage` | Converts uploaded images to compressed `.webp` via `sharp`, updates `req.file`. | — |
-| `validateObjectId` | Ensures `:id` path param is a valid MongoDB ObjectId. | `400 Bad Request` |
+| `validateObjectId` | Ensures `:id` path param is a valid id (24 hexadecimal characters). | `400 Bad Request` |
 | `checkOptionalAuthenticated` | Same as `checkAuthenticated` but does not fail if the user is not logged in. | — |
 
 ### Standard Request Headers

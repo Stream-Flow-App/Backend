@@ -19,11 +19,13 @@
 
 ## Built with
 
-Node.js, Express 5, MongoDB with Mongoose, JWT, Cloudinary for songs and images, and Nodemailer.
+Node.js, Express 5, PostgreSQL, MongoDB, JWT, Cloudinary for songs and images, and Nodemailer.
+
+**Why two databases?** Accounts, songs, albums, playlists, favourites and applications all point to each other, so they live in PostgreSQL. Deleting a song also takes it out of every playlist, a song cannot be in a list twice, and approving an artist changes the application, the role and the notification together or not at all. MongoDB keeps one thing: where each person's player stopped, a small document that is replaced every few seconds. If MongoDB is down, the app still works.
 
 ## Run it
 
-You need Node.js 22 and a MongoDB database. Uploads need a Cloudinary account, and password reset emails need a Gmail account.
+You need Node.js 22 and a PostgreSQL database, such as Supabase. The tables are made on the first start. MongoDB is optional. Uploads need a Cloudinary account, and password reset emails need a Gmail account.
 
 ```bash
 npm install
@@ -39,7 +41,11 @@ The API opens on `http://localhost:3000`, with the reference on `/` and Swagger 
 npm test
 ```
 
-85 tests start the real API against a temporary MongoDB and check sign-in, roles and who can hear a song. They need no `.env` file and never touch live data. The first run downloads a MongoDB test binary. GitHub Actions runs them on every push to `main` and on every pull request.
+95 tests start the real API against a temporary PostgreSQL and MongoDB. They check sign-in, roles, who can hear a song, and what the database promises. They need no `.env` file and never touch live data. The first run downloads a MongoDB test program. GitHub Actions runs them on every push to `main` and on every pull request.
+
+## Move from the old MongoDB version
+
+Set `DATABASE_URL` and `COPY_FROM_MONGO=true`, keep `MONGO_URI`, and start the server once. It copies everything into the empty PostgreSQL tables, together or not at all, and logs how many rows it copied. It never deletes the old data. `npm run copy-data` does the same without starting the server.
 
 ## Where things are
 
@@ -48,7 +54,8 @@ npm test
 | `routes` | Addresses, and who may use them |
 | `middlewares` | Sign-in, roles, checks and image resizing |
 | `controllers` | What each address does |
-| `models` | Data models |
+| `models` | The queries, one file for each kind of data |
+| `db/migrations` | The tables, as SQL files that run once, in order |
 | `utils/access.js` | The one rule for who can hear a song |
 | `test` | The tests |
 | `_docs` | API reference and technical notes |

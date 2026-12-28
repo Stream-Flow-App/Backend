@@ -16,8 +16,7 @@ test('a new account is a normal user and never gets its password back', async ()
   assert.ok(res.body.metadata.accessToken);
   assert.ok(!JSON.stringify(res.body).includes('$2'));
 
-  const User = require('../models/user.Model');
-  const saved = await User.findOne({ username: 'newcomer' }).select('+password');
+  const saved = await require('../models/user.Model').byLogin('newcomer');
   assert.equal(saved.role, 'user');
   assert.notEqual(saved.password, PASSWORD);
 });
@@ -145,8 +144,7 @@ test("registering with a singer's name does not hand over their songs", async ()
   const res = await visitor().post('/api/users/register').send({ username: 'famoussinger', email: 'fan@example.com', password: PASSWORD });
   assert.equal(res.status, 201);
   assert.equal(res.body.data.role, 'user');
-  const Audio = require('../models/audio.Model');
-  assert.equal(String((await Audio.findById(song._id)).uploadedBy), String(song.uploadedBy));
+  assert.equal(String((await require('../models/song.Model').byId(song._id)).uploadedBy), String(song.uploadedBy));
 });
 
 for (const [name, change] of [
@@ -176,8 +174,6 @@ test('the device that changes the password stays signed in', async () => {
 
 test('tokens made before this update still work', async () => {
   const user = await makeUser();
-  const User = require('../models/user.Model');
-  await User.collection.updateOne({ _id: user._id }, { $unset: { tokenVersion: 1 } });
   const token = jwt.sign({ id: user._id, username: user.username }, process.env.ACCESS_SECRET, { expiresIn: '1h' });
   assert.equal((await visitor().get('/api/users/profile/data').set('Authorization', `Bearer ${token}`)).status, 200);
 });

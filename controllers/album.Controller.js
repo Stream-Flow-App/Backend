@@ -1,428 +1,155 @@
-const AlbumModel = require("../models/album.Model");
-const AudioModel = require("../models/audio.Model");
-const PlaylistModel = require("../models/playlist.Model");
-const mongoose = require("mongoose");
+const Album = require("../models/album.Model");
+const Song = require("../models/song.Model");
 const { canHear, showTo } = require("../utils/access");
 const { uploadToCloudinary } = require('../utils/cloudinary');
+const { pageOf } = require("../utils/query");
+const { isId } = require("../utils/ids");
+
+const STAFF = ['admin', 'moderator'];
+const yes = (value) => value === 'true' || value === true;
+const asList = (value) => (value === undefined || Array.isArray(value) ? value : [value].filter(Boolean));
+const fail = (res, status, message) => res.status(status).json({ success: false, message });
+
+/** Any unexpected problem gets the same short answer, and the details go to the server log. */
+const guard = (doing, handler) => async (req, res) => {
+  try {
+    await handler(req, res);
+  } catch (error) {
+    console.error(`Error ${doing}:`, error);
+    fail(res, 500, `Server error ${doing}`);
+  }
+};
+
+/** The uploaded cover, or the link that was sent, or nothing. */
+const coverOf = async (req) => {
+  if (!req.file) return req.body.coverUrl || undefined;
+  try {
+    return await uploadToCloudinary(req.file.path, 'streamflow/covers', 'image');
+  } catch (uploadError) {
+    console.error("Cloudinary upload failed for album cover:", uploadError);
+    return "/uploads/audio/" + req.file.filename; // Fallback
+  }
+};
 
 // Create a new album
-const createAlbum = async (req, res) => {
-  try {
-    const { name, description, isPublic, coverUrl } = req.body;
-    let { audio } = req.body;
-    const userId = req.user.id; // From checkAuthenticated middleware
+const createAlbum = guard('creating album', async (req, res) => {
+  const { name, description, isPublic, audio } = req.body;
+  if (!name) return fail(res, 400, "Album name is required");
 
-    if (!name) {
-      return res.status(400).json({ success: false, message: "Album name is required" });
-    }
-    
-    // Convert audio to array if it's sent as a single string (from FormData)
-    if (audio && !Array.isArray(audio)) {
-      audio = [audio];
-    }
-    
-    let cover = "No Cover";
-    if (req.file) {
-      try {
-        cover = await uploadToCloudinary(req.file.path, 'streamflow/covers', 'image');
-      } catch (uploadError) {
-        console.error("Cloudinary upload failed for album cover:", uploadError);
-        cover = "/uploads/audio/" + req.file.filename; // Fallback
-      }
-    } else if (coverUrl) {
-      cover = coverUrl;
-    }
-
-    const album = await AlbumModel.create({
-      name,
-      description,
-      isPublic: isPublic === 'true' || isPublic === true,
-      status: 'pending',
-      cover,
-      audio: Array.isArray(audio) ? audio : [],
-      owner: userId
-    });
-
-    res.status(201).json({ success: true, album: showTo(req.user, album) });
-  } catch (error) {
-    console.error("Error creating album:", error);
-    res.status(500).json({ success: false, message: "Server error creating album" });
-  }
-};
+  const album = await Album.create(req.user._id, { name, description, isPublic: yes(isPublic), status: 'pending', cover: await coverOf(req) }, asList(audio) || []);
+  res.status(201).json({ success: true, album });
+});
 
 // Get all albums for the authenticated user
-const getUserAlbums = async (req, res) => {
-  try {
-    const userId = req.user.id;
-    const albums = await AlbumModel.find({ owner: userId })
-      .sort({ createdAt: -1 })
-      .populate('audio')
-      .populate('owner', 'name email username profileImg');
-    console.log("getUserAlbums called for user", userId, "found", albums.length, "albums");
-    res.status(200).json({ success: true, albums: albums.map((a) => showTo(req.user, a)) });
-  } catch (error) {
-    console.error("Error fetching user albums:", error);
-    res.status(500).json({ success: false, message: "Server error fetching albums" });
-  }
-};
+const getUserAlbums = guard('fetching albums', async (req, res) => {
+  const { items } = await Album.byOwner(req.user._id, { owner: 'staff' });
+  res.status(200).json({ success: true, albums: items.map((a) => showTo(req.user, a)) });
+});
 
 // Get all public albums
-const getPublicAlbums = async (req, res) => {
-  try {
-    const albums = await AlbumModel.find({ isPublic: true, status: 'approved' })
-      .populate('audio')
-      .populate('owner', 'name username profileImg')
-      .sort({ createdAt: -1 });
-
-    const modifiedAlbums = albums.map(pl => {
-      const p = showTo(null, pl);
-      if (p.audio && p.audio.length > 0) {
-        const lastSong = p.audio[p.audio.length - 1];
-        p.cover = lastSong.coverImageUrl || p.cover;
-      }
-      return p;
-    });
-
-    res.status(200).json({ success: true, albums: modifiedAlbums });
-  } catch (error) {
-    console.error("Error fetching public albums:", error);
-    res.status(500).json({ success: false, message: "Server error fetching public albums" });
-  }
-};
+const getPublicAlbums = guard('fetching public albums', async (req, res) => {
+  const { items } = await Album.public();
+  const albums = items.map((item) => {
+    const album = showTo(null, item);
+    album.cover = album.audio.at(-1)?.coverImageUrl || album.cover;
+    return album;
+  });
+  res.status(200).json({ success: true, albums });
+});
 
 // Get a specific album by ID
-const getAlbumById = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const userId = req.user ? req.user.id : null;
+const getAlbumById = guard('fetching album', async (req, res) => {
+  if (!isId(req.params.id)) return fail(res, 400, "Invalid album ID");
+  const album = await Album.byId(req.params.id, { owner: 'public' });
+  if (!album) return fail(res, 404, "Album not found");
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ success: false, message: "Invalid album ID" });
-    }
-
-    const album = await AlbumModel.findById(id).populate('audio').populate('owner', 'name username profileImg');
-
-    if (!album) {
-      return res.status(404).json({ success: false, message: "Album not found" });
-    }
-
-    // Check if user owns it or if it's public
-    if (album.owner._id.toString() !== userId) {
-      if (!album.isPublic) {
-        return res.status(403).json({ success: false, message: "Not authorized to view this album" });
-      }
-      if (album.status !== 'approved') {
-        return res.status(403).json({ success: false, message: "Album is awaiting approval" });
-      }
-    }
-
-    res.status(200).json({ success: true, album: showTo(req.user, album) });
-  } catch (error) {
-    console.error("Error fetching album:", error);
-    res.status(500).json({ success: false, message: "Server error fetching album" });
+  // Check if user owns it or if it's public
+  if (album.owner._id !== req.user?._id) {
+    if (!album.isPublic) return fail(res, 403, "Not authorized to view this album");
+    if (album.status !== 'approved') return fail(res, 403, "Album is awaiting approval");
   }
-};
+  res.status(200).json({ success: true, album: showTo(req.user, album) });
+});
 
-// Update a album
-const updateAlbum = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { name, description, isPublic, audio, coverUrl } = req.body;
-    const userId = req.user.id;
+// Update an album, together with every playlist that is a saved copy of it
+const updateAlbum = guard('updating album', async (req, res) => {
+  const { id } = req.params;
+  const { name, description, isPublic, audio } = req.body;
+  if (!isId(id)) return fail(res, 400, "Invalid album ID");
+  const album = await Album.byId(id, { full: false });
+  if (!album) return fail(res, 404, "Album not found");
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ success: false, message: "Invalid album ID" });
-    }
+  // Admins and moderators can edit any album
+  const isStaff = STAFF.includes(req.user.role);
+  if (album.owner !== req.user._id && !isStaff) return fail(res, 403, "Not authorized to update this album");
 
-    const album = await AlbumModel.findById(id);
+  const songs = asList(audio)?.filter(isId);
+  await Album.updateWithCopies(id, {
+    name: name || undefined,
+    description: description || undefined,
+    isPublic: isPublic === undefined ? undefined : yes(isPublic),
+    cover: await coverOf(req),
+    status: isStaff ? undefined : 'pending', // an artist's edit is reviewed again
+  }, songs?.length ? songs : undefined);
 
-    if (!album) {
-      return res.status(404).json({ success: false, message: "Album not found" });
-    }
+  res.status(200).json({ success: true, album: showTo(req.user, await Album.byId(id)) });
+});
 
-    // Admins and moderators can edit any album
-    const isAdminOrMod = req.user.role === 'admin' || req.user.role === 'moderator';
-    if (album.owner.toString() !== userId && !isAdminOrMod) {
-      return res.status(403).json({ success: false, message: "Not authorized to update this album" });
-    }
-    
-    let audioArray = audio;
-    if (audio && !Array.isArray(audio)) {
-      audioArray = [audio];
-    }
-    // Filter out any undefined / non-string / non-ObjectId values
-    if (Array.isArray(audioArray)) {
-      audioArray = audioArray.filter(id => id && id !== 'undefined' && id.toString() !== 'undefined');
-    }
+// Delete an album
+const deleteAlbum = guard('deleting album', async (req, res) => {
+  const { id } = req.params;
+  if (!isId(id)) return fail(res, 400, "Invalid album ID");
+  const album = await Album.byId(id, { full: false });
+  if (!album) return fail(res, 404, "Album not found");
+  if (album.owner !== req.user._id) return fail(res, 403, "Not authorized to delete this album");
 
-    album.name = name || album.name;
-    album.description = description || album.description;
-    if (isPublic !== undefined) album.isPublic = isPublic === 'true' || isPublic === true;
-    if (audioArray !== undefined && audioArray.length > 0) album.audio = audioArray;
-    
-    if (req.file) {
-      try {
-        album.cover = await uploadToCloudinary(req.file.path, 'streamflow/covers', 'image');
-      } catch (uploadError) {
-        console.error("Cloudinary upload failed for album cover update:", uploadError);
-        album.cover = "/uploads/audio/" + req.file.filename; // Fallback
-      }
-    } else if (coverUrl) {
-      album.cover = coverUrl;
-    }
+  await Album.remove(id);
+  res.status(200).json({ success: true, message: "Album deleted successfully" });
+});
 
-    if (!isAdminOrMod) {
-      album.status = 'pending';
-    }
+// Add a song to an album
+const addSongToAlbum = guard('adding song to album', async (req, res) => {
+  const { id } = req.params;
+  const { songId } = req.body;
+  if (!isId(id) || !isId(songId)) return fail(res, 400, "Invalid album or song ID");
+  const album = await Album.byId(id, { full: false });
+  if (!album) return fail(res, 404, "Album not found");
+  if (album.owner !== req.user._id) return fail(res, 403, "Not authorized to modify this album");
 
-    await album.save();
-    
-    // Sync the changes to any saved playlists for this album
-    await PlaylistModel.updateMany(
-      { originalId: album._id },
-      { 
-        $set: { 
-          name: album.name, 
-          description: album.description, 
-          cover: album.cover,
-          audio: album.audio 
-        } 
-      }
-    );
-    
-    // Return populated album
-    const updatedAlbum = await AlbumModel.findById(id).populate('audio');
+  const song = await Song.byId(songId);
+  if (!canHear(song, req.user)) return fail(res, 404, "Song not found");
+  if (!await Album.addSong(id, song)) return fail(res, 400, "Song is already in the album");
 
-    res.status(200).json({ success: true, album: showTo(req.user, updatedAlbum) });
-  } catch (error) {
-    console.error("Error updating album:", error);
-    res.status(500).json({ success: false, message: "Server error updating album" });
-  }
-};
+  res.status(200).json({ success: true, album: showTo(req.user, await Album.byId(id)) });
+});
 
-// Delete a album
-const deleteAlbum = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const userId = req.user.id;
+// Remove a song from an album
+const removeSongFromAlbum = guard('removing song from album', async (req, res) => {
+  const { id, songId } = req.params;
+  if (!isId(id) || !isId(songId)) return fail(res, 400, "Invalid album or song ID");
+  const album = await Album.byId(id, { full: false });
+  if (!album) return fail(res, 404, "Album not found");
+  if (album.owner !== req.user._id && !STAFF.includes(req.user.role)) return fail(res, 403, "Not authorized to modify this album");
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ success: false, message: "Invalid album ID" });
-    }
-
-    const album = await AlbumModel.findById(id);
-
-    if (!album) {
-      return res.status(404).json({ success: false, message: "Album not found" });
-    }
-
-    if (album.owner.toString() !== userId) {
-      return res.status(403).json({ success: false, message: "Not authorized to delete this album" });
-    }
-
-    await AlbumModel.findByIdAndDelete(id);
-
-    res.status(200).json({ success: true, message: "Album deleted successfully" });
-  } catch (error) {
-    console.error("Error deleting album:", error);
-    res.status(500).json({ success: false, message: "Server error deleting album" });
-  }
-};
-
-// Add a song to a album
-const addSongToAlbum = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { songId } = req.body;
-    const userId = req.user.id;
-
-    if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(songId)) {
-      return res.status(400).json({ success: false, message: "Invalid album or song ID" });
-    }
-
-    const album = await AlbumModel.findById(id);
-
-    if (!album) {
-      return res.status(404).json({ success: false, message: "Album not found" });
-    }
-
-    if (album.owner.toString() !== userId) {
-      return res.status(403).json({ success: false, message: "Not authorized to modify this album" });
-    }
-
-    // Check if song exists
-    const song = await AudioModel.findById(songId);
-    if (!canHear(song, req.user)) {
-      return res.status(404).json({ success: false, message: "Song not found" });
-    }
-
-    // Check if song is already in the album
-    if (album.audio.includes(songId)) {
-      return res.status(400).json({ success: false, message: "Song is already in the album" });
-    }
-
-    album.audio.push(songId);
-    
-    // Automatically set cover to the first song's cover if no cover is set or if it's the default
-    if (album.audio.length === 1 && (!album.cover || album.cover === "No Cover")) {
-        album.cover = song.cover;
-    }
-    
-    await album.save();
-
-    const updatedAlbum = await AlbumModel.findById(id).populate('audio');
-
-    res.status(200).json({ success: true, album: showTo(req.user, updatedAlbum) });
-  } catch (error) {
-    console.error("Error adding song to album:", error);
-    res.status(500).json({ success: false, message: "Server error adding song to album" });
-  }
-};
-
-// Remove a song from a album
-const removeSongFromAlbum = async (req, res) => {
-  try {
-    const { id, songId } = req.params;
-    const userId = req.user.id;
-
-    if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(songId)) {
-      return res.status(400).json({ success: false, message: "Invalid album or song ID" });
-    }
-
-    const album = await AlbumModel.findById(id);
-
-    if (!album) {
-      return res.status(404).json({ success: false, message: "Album not found" });
-    }
-
-    if (album.owner.toString() !== userId && !['admin', 'moderator'].includes(req.user.role)) {
-      return res.status(403).json({ success: false, message: "Not authorized to modify this album" });
-    }
-
-    // Remove song
-    album.audio = album.audio.filter(audioId => audioId.toString() !== songId);
-    
-    // Check if the removed song was the cover. If so, and there are other songs, update cover
-    if (album.audio.length > 0) {
-       const newFirstSong = await AudioModel.findById(album.audio[0]);
-       if (newFirstSong) {
-          album.cover = newFirstSong.coverImageUrl || "No Cover";
-       }
-    } else {
-       album.cover = "No Cover";
-    }
-
-    await album.save();
-
-    const updatedAlbum = await AlbumModel.findById(id).populate('audio');
-
-    res.status(200).json({ success: true, album: showTo(req.user, updatedAlbum) });
-  } catch (error) {
-    console.error("Error removing song from album:", error);
-    res.status(500).json({ success: false, message: "Server error removing song from album" });
-  }
-};
-
-// Clone a album
-const cloneAlbum = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const userId = req.user.id;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ success: false, message: "Invalid album ID" });
-    }
-
-    const originalAlbum = await AlbumModel.findById(id);
-
-    if (!originalAlbum) {
-      return res.status(404).json({ success: false, message: "Album not found" });
-    }
-
-    if (!originalAlbum.isPublic && originalAlbum.owner.toString() !== userId) {
-      return res.status(403).json({ success: false, message: "Not authorized to clone this album" });
-    }
-
-    const newAlbum = await AlbumModel.create({
-      name: originalAlbum.name,
-      description: originalAlbum.description,
-      isPublic: false,
-      isAlbum: false,
-      status: 'approved',
-      audio: originalAlbum.audio,
-      cover: originalAlbum.cover,
-      owner: userId,
-      originalId: originalAlbum._id
-    });
-
-    const populatedAlbum = await AlbumModel.findById(newAlbum._id).populate('audio');
-
-    res.status(201).json({ success: true, album: showTo(req.user, populatedAlbum) });
-  } catch (error) {
-    console.error("Error cloning album:", error);
-    res.status(500).json({ success: false, message: "Server error cloning album" });
-  }
-};
+  await Album.removeSong(id, songId);
+  res.status(200).json({ success: true, album: showTo(req.user, await Album.byId(id)) });
+});
 
 // === Admin Get Pending Albums ===
-const getPendingAlbums = async (req, res) => {
-  try {
-    const page = parseInt(req.query.page, 10) || 1;
-    const limit = parseInt(req.query.limit, 10) || 50;
-    const skip = (page - 1) * limit;
+const getPendingAlbums = guard('fetching pending albums', async (req, res) => {
+  const { page, limit, skip } = pageOf(req.query, 50);
+  const { items: albums, total } = await Album.pending({ limit, skip });
+  res.json({ success: true, count: albums.length, totalCount: total, totalPages: Math.ceil(total / limit), currentPage: page, albums });
+});
 
-    const albums = await AlbumModel.find({ status: 'pending' })
-      .populate('owner', 'name email username profileImg')
-      .populate('audio')
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
-
-    const totalCount = await AlbumModel.countDocuments({ status: 'pending' });
-
-    res.json({
-      success: true,
-      count: albums.length,
-      totalCount,
-      totalPages: Math.ceil(totalCount / limit),
-      currentPage: page,
-      albums
-    });
-  } catch (error) {
-    console.error("Error fetching pending albums:", error);
-    res.status(500).json({ success: false, message: "Server error fetching pending albums" });
-  }
-};
-
-// === Admin Approve Album ===
-const approveAlbum = async (req, res) => {
-  try {
-    const album = await AlbumModel.findById(req.params.id);
-    if (!album) return res.status(404).json({ success: false, message: 'Album not found.' });
-    
-    album.status = 'approved';
-    await album.save();
-    res.json({ success: true, message: 'Album approved successfully.', album });
-  } catch (error) {
-    console.error("Error approving album:", error);
-    res.status(500).json({ success: false, message: "Server error approving album" });
-  }
-};
-
-// === Admin Reject Album ===
-const rejectAlbum = async (req, res) => {
-  try {
-    const album = await AlbumModel.findById(req.params.id);
-    if (!album) return res.status(404).json({ success: false, message: 'Album not found.' });
-    
-    album.status = 'rejected';
-    await album.save();
-    res.json({ success: true, message: 'Album rejected successfully.', album });
-  } catch (error) {
-    console.error("Error rejecting album:", error);
-    res.status(500).json({ success: false, message: "Server error rejecting album" });
-  }
-};
+const review = (status, doing) => guard(`${doing} album`, async (req, res) => {
+  const { id } = req.params;
+  if (!isId(id) || !await Album.byId(id, { full: false })) return fail(res, 404, 'Album not found.');
+  await Album.update(id, { status });
+  res.json({ success: true, message: `Album ${status} successfully.`, album: await Album.byId(id, { full: false }) });
+});
+const approveAlbum = review('approved', 'approving');
+const rejectAlbum = review('rejected', 'rejecting');
 
 module.exports = {
   createAlbum,

@@ -20,7 +20,7 @@ module.exports = async function secureAdmin() {
     return;
   }
 
-  const admins = await User.find({ role: 'admin' }).select('+password +email');
+  const { admins, demo } = await User.forAdminCheck();
   if (!admins.length) {
     if (!wanted || !process.env.ADMIN_EMAIL) {
       console.warn('There is no admin. Set ADMIN_EMAIL and ADMIN_PASSWORD to create one.');
@@ -36,15 +36,14 @@ module.exports = async function secureAdmin() {
     const main = process.env.ADMIN_EMAIL ? admin.email === process.env.ADMIN_EMAIL.toLowerCase() : admin.username === 'admin';
     if (!published && !(wanted && main)) continue;
     if (wanted && main && await hash.comparePassword(wanted, admin.password)) continue;
-    await User.updateOne({ _id: admin._id }, { $set: { password: await hash.hashPassword(wanted && main ? wanted : crypto.randomBytes(32).toString('hex')), sessions: [] }, $inc: { tokenVersion: 1 } });
+    await User.setPassword(admin._id, await hash.hashPassword(wanted && main ? wanted : crypto.randomBytes(32).toString('hex')));
     console.warn(wanted && main ? 'The admin password was replaced.' : `Admin "${admin.username}" was using a published password, so it was locked. Set ADMIN_PASSWORD to open the account again.`);
   }
 
   // The demo artists were made by the seed scripts, which also had their password in the code
-  const demo = await User.find({ email: /@streamflow\.com$/i, role: { $ne: 'admin' } }).select('+password');
   for (const user of demo) {
     if (!await isPublished(user.password)) continue;
-    await User.updateOne({ _id: user._id }, { $set: { password: await hash.hashPassword(crypto.randomBytes(32).toString('hex')), sessions: [] }, $inc: { tokenVersion: 1 } });
+    await User.setPassword(user._id, await hash.hashPassword(crypto.randomBytes(32).toString('hex')));
     console.warn(`"${user.username}" was using a published password, so it was locked.`);
   }
 };

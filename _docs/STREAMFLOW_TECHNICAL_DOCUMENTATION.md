@@ -18,7 +18,7 @@ Independent artists often lack transparency into how their music performs, while
 
 ## 3. Technology Stack & Architecture
 
-Stream Flow utilizes the **MERN** stack (MongoDB, Express, React, Node.js), augmented by modern tooling and cloud infrastructure to ensure scalability and high performance.
+Stream Flow utilizes the Express, React and Node.js with PostgreSQL and MongoDB, augmented by modern tooling and cloud infrastructure to ensure scalability and high performance.
 
 ### 3.1 Frontend Architecture
 - **Framework:** React 19 (via Vite)
@@ -34,8 +34,9 @@ Stream Flow utilizes the **MERN** stack (MongoDB, Express, React, Node.js), augm
 - **Documentation:** Swagger UI (OpenAPI specification) auto-generated from YAML and Markdown for seamless API discovery.
 
 ### 3.3 Database & Data Modeling
-- **Database:** MongoDB (NoSQL) - Chosen for its highly flexible schema design, allowing complex arrays of references (e.g., playlists containing multiple audio ObjectIds).
-- **ODM (Object Data Modeling):** Mongoose - Enforces schema typing, strict validations, and handles complex document population (e.g., populating `uploadedBy` user details on an audio track).
+- **PostgreSQL:** Accounts, sessions, songs, albums, playlists, favourites, applications and notifications. The links between them are foreign keys, so the database itself keeps them right.
+- **MongoDB:** Only where each player stopped: one small document per person, replaced as a whole every few seconds.
+- **Queries:** Plain SQL through `pg`, in `models/`. Tables are made by the numbered files in `db/migrations/`, which run once at start-up.
 
 ### 3.4 Infrastructure & Storage
 - **Media Hosting:** Cloudinary - Offloads the heavy lifting of audio file and cover image hosting. Utilizes Cloudinary's global CDN for rapid media delivery to the frontend player.
@@ -138,88 +139,47 @@ Preventing arbitrary access to the artist tier.
 
 ## 6. Data Architecture & Database Schema
 
-Stream Flow utilizes MongoDB for its schema-less flexibility, tightly controlled via Mongoose Object Data Modeling (ODM). The relationships lean heavily on `ObjectId` referencing rather than embedding, ensuring that massive collections (like Audios) do not bloat related documents (like Albums or Playlists).
+The full definition, with every rule and index, is in `db/migrations/001_first_tables.sql`.
 
-### 6.1 User Model (`users`)
-Manages authentication, session tracking, RBAC roles, and playback history.
+```mermaid
+erDiagram
+  users ||--o{ sessions : "signs in"
+  users ||--o{ songs : uploads
+  users ||--o{ albums : owns
+  users ||--o{ playlists : owns
+  users ||--o{ favorites : likes
+  songs ||--o{ favorites : "liked in"
+  albums ||--o{ album_songs : holds
+  songs ||--o{ album_songs : "placed in"
+  playlists ||--o{ playlist_songs : holds
+  songs ||--o{ playlist_songs : "placed in"
+  albums |o--o{ playlists : "saved as"
+  playlists |o--o{ playlists : "copied to"
+  users ||--o| artist_applications : sends
+  users ||--o{ notifications : receives
+```
 
-| Field | Type | Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `name` | String | required, min 2 | Display name |
-| `username` | String | unique, lowercase | Unique slug for profiles |
-| `email` | String | unique, required | Contact and login email (select: false) |
-| `password` | String | required | Bcrypt hashed password (select: false) |
-| `role` | Enum | default: `user` | Allowed values: `user`, `artist`, `moderator`, `admin` |
-| `sessions` | Array | | Stores active JWT session data (token, expires, device) |
-| `favorites`| [ObjectId] | ref: `Audio` | List of liked/bookmarked audio tracks |
-| `lastPlayback` | Object | | Resumes playback context (`songId`, `currentTime`, and `queue` array) |
+### 6.1 What the database guarantees
+- **No dead links:** deleting a song removes it from every album, playlist and favourites list.
+- **No doubles:** a song is in a list once, a person has one application, and emails and usernames are unique.
+- **Order is kept:** `album_songs` and `playlist_songs` store the position of each song.
+- **All or nothing:** reviewing an application, editing an album with its saved copies, and changing a password with its sessions each run in one transaction.
+- **Closed to the outside:** row level security is on for every table with no policies, so Supabase's public web API returns nothing.
 
-### 6.2 Audio Model (`audios`)
-The core entity representing an uploaded track.
-
-| Field | Type | Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `title` | String | required | Name of the track |
-| `singer` | String | required | Artist attribution |
-| `uploadedBy` | ObjectId | ref: `User`, required | Maps the track to the uploading artist account |
-| `category` | Enum | required | E.g., `music`, `podcast`, `audiobook` |
-| `genre` | String | required | Categorization for search |
-| `audioUrl` | String | required | Cloudinary raw file URL |
-| `coverImageUrl`| String| required | Cloudinary image URL |
-| `duration` | Number | required | Total length in milliseconds |
-| `status` | Enum | default: `pending` | Allowed: `pending`, `approved`, `rejected` |
-| `listenTimes` | Number | default: `0` | Total *unique* session plays |
-| `totalListenSeconds`| Number| default: `0` | Exact cumulative seconds listened globally |
-
-### 6.3 Album Model (`albums`)
-A logical grouping of `Audio` documents, owned by an artist.
-
-| Field | Type | Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `name` | String | required | Album title |
-| `owner` | ObjectId | ref: `User`, required | The artist who created the album |
-| `audio` | [ObjectId] | ref: `Audio` | Array of references to the constituent tracks |
-| `cover` | String | default | Inherited cover image for the album |
-| `status` | Enum | default: `pending` | Allowed: `pending`, `approved`, `rejected` |
-
-### 6.4 Playlist Model (`playlists`)
-User-generated collections of audio tracks.
-
-| Field | Type | Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `name` | String | required | Title of the playlist |
-| `owner` | ObjectId | ref: `User`, required | The user who maintains the list |
-| `audio` | [ObjectId] | ref: `Audio` | Array of references to songs added |
-| `isPublic` | Boolean| default: `false`| Privacy toggle for sharing |
-
-### 6.5 ArtistApplication Model (`artistapplications`)
-Pipeline queue for standard users applying to upgrade their account role.
-
-| Field | Type | Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `user` | ObjectId | ref: `User`, required | The applicant |
-| `portfolioUrl`| String | required | Link to past work or socials |
-| `status` | Enum | default: `pending` | Allowed: `pending`, `approved`, `rejected` |
-
-### 6.6 Notification Model (`notifications`)
-System alerts dispatched to users.
-
-| Field | Type | Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `recipient` | ObjectId | ref: `User`, required | Target user |
-| `type` | String | required | Event type (e.g., `audio_approved`) |
-| `message` | String | required | Body of the notification |
-| `read` | Boolean| default: `false`| Unread/Read toggle |
-
-
----
+### 6.2 Player state (MongoDB, `playerstates`)
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `_id` | String | The user's id |
+| `songId` | String | The song that was playing |
+| `currentTime` | Number | Seconds into the song |
+| `queue` | [String] | The songs that come next |
 
 ## 7. Technical Debt & Future Roadmap
 
 To ensure Stream Flow scales efficiently to thousands of concurrent users and a massive audio library, several architectural upgrades have been addressed, and a few are planned for the future.
 
 ### 7.1 Resolved Technical Debt (Senior Audit Updates)
-- **Database Optimization (Resolved):** Added native MongoDB Text Search (`$text`) and Compound Indexes (`{ status: 1, isPrivate: 1 }`) to eliminate `O(N)` `COLLSCAN` operations and drastically improve global search efficiency.
+- **Database Optimization (Resolved):** A full-text index for search, and small indexes that hold only what a list shows, such as public approved songs, newest first.
 - **Missing Pagination (Resolved):** Hard limits and offsets (`skip`, `limit`) have been added to the `Audio` and `Playlist` controllers, guaranteeing an `O(1)` memory consumption per request, protecting the V8 heap as the library scales.
 - **Production Security (Resolved):** Added `helmet` to secure HTTP headers and protect against XSS/Clickjacking, and `express-rate-limit` to globally throttle the `/api/` endpoints (500 requests / 15m) to prevent DDoS and brute-force credential stuffing.
 - **Song ownership:** Registering never changes who owns a song or makes anyone an artist. The artist role comes from an application that the staff approve.

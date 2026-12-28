@@ -1,45 +1,15 @@
-const mongoose = require("mongoose");
+const { tx } = require('../config/postgres');
+const Playlist = require('./playlist.Model');
+const albums = require('./songList')({ table: 'albums', songs: 'album_songs', key: 'album_id' });
 
-const AlbumSchema = new mongoose.Schema({
-  name: {
-    type: String,
-    required: true,
-  },
-  owner: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: "User",
-    required: true,
-  },
-  cover: {
-    type: String,
-    default: "No Cover",
-  },
-  audio: {
-    type: [
-      {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: "Audio",
-      },
-    ],
-    required: true,
-    default: [],
-  },
-  description: {
-    type: String,
-    default: "No Description",
-  },
-  isPublic: {
-    type: Boolean,
-    default: false,
-  },
-  status: {
-    type: String,
-    enum: ['pending', 'approved', 'rejected'],
-    default: 'pending',
-  }
-},
-{ timestamps:true });
+/** Saves an album, and every playlist that is a saved copy of it, together. */
+const updateWithCopies = (id, fields, ids) => tx(async (client) => {
+  await albums.updateWith(client, id, fields, ids);
+  await client.query(
+    `UPDATE playlists p SET name = a.name, description = a.description, cover = a.cover, updated_at = now() FROM albums a WHERE a.id = $1 AND p.source_album_id = a.id`, [id]);
+  const { rows: copies } = await client.query('SELECT id FROM playlists WHERE source_album_id = $1', [id]);
+  const { rows: songs } = await client.query('SELECT song_id FROM album_songs WHERE album_id = $1 ORDER BY position', [id]);
+  for (const copy of copies) await Playlist.setSongs(client, copy.id, songs.map((s) => s.song_id));
+});
 
-const AlbumModel = mongoose.model("Album", AlbumSchema);
-
-module.exports = AlbumModel;
+module.exports = { ...albums, updateWithCopies };

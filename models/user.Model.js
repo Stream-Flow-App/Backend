@@ -1,83 +1,72 @@
-const mongoose = require('mongoose');
+const { db, tx } = require('../config/postgres');
+const { USER, setters, contains } = require('./fields');
 
-const userShcema = new mongoose.Schema({
-    name: {
-        type: String,
-        trim: true,
-        minlength: [2,"Name must be more than 2 letters!"],
-        required: [true,"Name required!"],
-    },
-    username: {
-        type: String,
-        lowercase: true,
-        unique: [true,"slug must be Unique!"]
-    },
-    email: {
-        type: String,
-        required: [true,"Email required!"],
-        unique: [true,"Email must be Unique!"],
-        lowercase: true,
-        trim: true,
-        select: false
-    },
-    phone: {
-        type: String,
-        default: "No Phone Number"
-    },
-    profileImg: {
-        type: String,
-        default: "No Profile Picture"
-    },
-    password: {
-        type: String,
-        required: true,
-        minlength: [6,"Too short password!"],
-        select: false
-    },
-    role: {
-        type: String,
-        enum: ["user","artist","moderator","admin"],
-        default: "user"
-    },
-    bannedUntil: {
-        type: Date,
-        default: null
-    },
-    sessions: [
-        {
-            token: String,
-            expires: Date,
-            device: String,
-            os: String,
-            browser: String,
-            ip: String,
-        }
-    ],
-    // Goes up when the password changes. Tokens made for an older number stop working.
-    tokenVersion: {
-        type: Number,
-        default: 0
-    },
-    isActive: {
-        type: Boolean,
-        default: true
-    },
-    lastLogin: {
-        type: Date,
-        default: Date.now()
-    },
-    lastPlayback: {
-        songId: { type: mongoose.Schema.Types.ObjectId, ref: 'Audio' },
-        currentTime: { type: Number, default: 0 },
-        queue: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Audio' }]
-    },
-    favorites: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Audio' }]
-},
-{ timestamps:true }
-);
-// Add indexing for faster queries
-userShcema.index({ name: 'text', username: 'text' });
+const COLUMNS = {
+  name: 'name', username: 'username', phone: 'phone', profileImg: 'profile_img', role: 'role',
+  isActive: 'is_active', bannedUntil: 'banned_until', lastLogin: 'last_login',
+};
+const low = (text) => String(text ?? '').trim().toLowerCase();
 
-const User = mongoose.model('User', userShcema);
+// The email and the password are only read where they are needed.
+const one = async (where, values, secrets) => {
+  const { rows } = await db.query(`SELECT ${USER}${secrets ? ', u.email, u.password' : ''} FROM users u WHERE ${where} LIMIT 1`, values);
+  return rows[0] || null;
+};
 
-module.exports = User;
+exports.byId = (id, { secrets } = {}) => one('u.id = $1', [String(id)], secrets);
+exports.byUsername = (username) => one('u.username = $1', [low(username)]);
+exports.byEmail = (email) => one('u.email = $1', [low(email)]);
+/** Finds the account by its email or its username. */
+exports.byLogin = (text) => one('u.email = $1 OR u.username = $1', [low(text)], true);
+
+exports.create = async ({ name, username, email, password, phone, profileImg, role }) => {
+  const { rows } = await db.query(
+    `INSERT INTO users AS u (name, username, email, password, phone, profile_img, role)
+     VALUES ($1, $2, $3, $4, COALESCE($5, 'No Phone Number'), COALESCE($6, 'No Profile Picture'), COALESCE($7, 'user'))
+     RETURNING ${USER}, u.email`,
+    [String(name).trim(), low(username), low(email), password, phone, profileImg, role],
+  );
+  return rows[0];
+};
+
+exports.update = async (id, fields, client = db) => {
+  const clean = { ...fields };
+  if (clean.username !== undefined) clean.username = low(clean.username);
+  const { sql, values } = setters(COLUMNS, clean, 2);
+  const { rows } = await client.query(`UPDATE users u SET ${[...sql, 'updated_at = now()'].join(', ')} WHERE u.id = $1 RETURNING ${USER}`, [id, ...values]);
+  return rows[0] || null;
+};
+
+/** Changes the password and signs out every device. */
+exports.setPassword = (id, password, fields = {}) => tx(async (client) => {
+  await client.query('UPDATE users SET password = $2, token_version = token_version + 1 WHERE id = $1', [id, password]);
+  await client.query('DELETE FROM sessions WHERE user_id = $1', [id]);
+  return exports.update(id, fields, client);
+});
+
+/** The staff's list of people, without the person who is looking. */
+exports.list = async ({ roles, search, except, limit, skip }) => {
+  const where = `u.role = ANY($1) AND u.id <> $2 AND ($3::text IS NULL OR u.username ILIKE $3 OR u.email ILIKE $3 OR u.name ILIKE $3)`;
+  const values = [roles, except, search ? contains(search) : null];
+  const [page, total] = await Promise.all([
+    db.query(`SELECT ${USER} FROM users u WHERE ${where} ORDER BY u.created_at, u.id LIMIT $4 OFFSET $5`, [...values, limit, skip]),
+    db.query(`SELECT count(*)::int AS n FROM users u WHERE ${where}`, values),
+  ]);
+  return { users: page.rows, total: total.rows[0].n };
+};
+
+exports.searchArtists = async (text, limit, skip) => {
+  const { rows } = await db.query(
+    `SELECT u.id AS "_id", u.name, u.username, u.profile_img AS "profileImg", u.created_at AS "createdAt", count(*) OVER ()::int AS total
+     FROM users u WHERE u.role = 'artist' AND u.is_active AND (u.name ILIKE $1 OR u.username ILIKE $1)
+     ORDER BY u.created_at DESC, u.id DESC LIMIT $2 OFFSET $3`,
+    [contains(text), limit, skip],
+  );
+  return { total: rows[0]?.total ?? 0, items: rows.map(({ total, ...user }) => user) };
+};
+
+/** Accounts the start-up check looks at: the admins and the old demo artists. */
+exports.forAdminCheck = async () => {
+  const { rows } = await db.query(`SELECT u.id AS "_id", u.username, u.email, u.password, u.role FROM users u WHERE u.role = 'admin' OR u.email LIKE '%@streamflow.com'`);
+  return { admins: rows.filter((u) => u.role === 'admin'), demo: rows.filter((u) => u.role !== 'admin') };
+};

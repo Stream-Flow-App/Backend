@@ -1,14 +1,10 @@
   const path = require('path');
   const fs = require('fs');
-  const Audio = require('../models/audio.Model');
+  const Song = require('../models/song.Model');
   const { uploadToCloudinary } = require('../utils/cloudinary');
-  const { canHear, safePattern } = require('../utils/access');
+  const { canHear } = require('../utils/access');
   const { pageOf, remember } = require('../utils/query');
 
-  // Only the fields the player and the lists use.
-  const LIST = 'title singer genre category duration audioUrl coverImageUrl uploadedBy createdAt listenTimes status isPrivate';
-
-  // === Upload Audio ===
   // === Upload Audio ===
   exports.uploadAudio = async (req, res, next) => {
     try {
@@ -53,7 +49,7 @@
         console.error("Cloudinary upload failed during audio creation:", uploadError);
       }
 
-      const audio = new Audio({
+      const audio = await Song.create({
         title: title.trim(),
         genre: genre.trim(),
         isPrivate: isPrivate === 'true',
@@ -61,11 +57,10 @@
         audioUrl: cloudAudioUrl,
         coverImageUrl: cloudCoverUrl,
         uploadedBy: req.user._id,
-        duration: duration,
+        duration: Number(duration),
         status: (req.user.role === 'admin' || req.user.role === 'moderator') ? 'approved' : 'pending'
       });
 
-      await audio.save();
       res.status(201).json({ message: 'Audio uploaded successfully.', audio });
     } catch (err) {
       next(err);
@@ -77,28 +72,7 @@
     try {
       const { page, limit, skip } = pageOf(req.query, 50);
 
-      const query = { isPrivate: false, status: 'approved' };
-      
-      if (req.query.genre && req.query.genre !== 'all') {
-        query.genre = new RegExp(`^${safePattern(req.query.genre)}$`, 'i');
-      }
-      if (req.query.category && req.query.category !== 'all') {
-        query.category = new RegExp(`^${safePattern(req.query.category)}$`, 'i');
-      }
-      if (req.query.artist && req.query.artist !== 'all') {
-        query.singer = new RegExp(`^${safePattern(req.query.artist)}$`, 'i');
-      }
-
-      const [totalCount, audios] = await Promise.all([
-        Audio.countDocuments(query),
-        Audio.find(query)
-          .select(LIST)
-          .sort({ createdAt: -1 })
-          .skip(skip)
-          .limit(limit)
-          .populate('uploadedBy', 'name username profileImg')
-          .lean(),
-      ]);
+      const { songs: audios, total: totalCount } = await Song.public(req.query, { limit, skip });
 
       res.json({ 
         count: audios.length, 
@@ -112,27 +86,12 @@
     }
   };
 
-  exports.GetAllAudios = async (req,res, next) => {
-    try {
-      // get all audios
-      const audios = await Audio.find({ status: 'approved' });
-      res.json({ count: audios.length, audios });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   // === Get My Audios ===
   exports.getMyAudios = async (req, res, next) => {
     try {
       const { page, limit, skip } = pageOf(req.query, 20);
 
-      const totalCount = await Audio.countDocuments({ uploadedBy: req.user._id });
-      const audios = await Audio.find({ uploadedBy: req.user._id })
-        .populate('uploadedBy', 'name username profileImg')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit);
+      const { songs: audios, total: totalCount } = await Song.byOwner(req.user._id, { limit, skip });
 
       res.json({ 
         count: audios.length, 
@@ -152,56 +111,22 @@
       const query = req.query.q;
       const { page, limit, skip } = pageOf(req.query, 50);
       
-      if (!query || query.trim() === "") {
+      if (typeof query !== 'string' || !query.trim()) {
         return res.status(200).json({ audios: [], playlists: [] });
-      }
-
-      // Safe regex matching for playlists and users, while Audios use text index
-      const regex = new RegExp(safePattern(query), 'i');
-
-      // Optimized native Text Search using the compound text index
-      const searchCriteria = {
-        $text: { $search: query },
-        status: 'approved',
-        isPrivate: false
-      };
-
-      if (req.query.genre && req.query.genre !== 'all') {
-        searchCriteria.genre = new RegExp(`^${safePattern(req.query.genre)}$`, 'i');
-      }
-      if (req.query.category && req.query.category !== 'all') {
-        searchCriteria.category = new RegExp(`^${safePattern(req.query.category)}$`, 'i');
-      }
-      if (req.query.artist && req.query.artist !== 'all') {
-        searchCriteria.singer = new RegExp(`^${safePattern(req.query.artist)}$`, 'i');
       }
 
       const Playlist = require('../models/playlist.Model');
       const User = require('../models/user.Model');
       const Album = require('../models/album.Model');
-      const playlistCriteria = { isPublic: true, status: 'approved', name: regex };
-      const albumCriteria = { isPublic: true, status: 'approved', name: regex };
-      const userCriteria = { $or: [{ name: regex }, { username: regex }], isActive: true, role: 'artist' };
+      const { genre, category, artist } = req.query;
 
-      // One pass per collection gives both the total and the page.
-      const search = async (Model, criteria, fields, owner) => {
-        const [r] = await Model.aggregate([
-          { $match: criteria },
-          { $project: Object.fromEntries(fields.split(' ').map((f) => [f, 1])) },
-          { $facet: { total: [{ $count: 'n' }], page: [{ $sort: { createdAt: -1 } }, { $skip: skip }, { $limit: limit }] } },
-        ]);
-        const items = owner ? await Model.populate(r.page, { path: owner, select: 'name username profileImg', options: { lean: true } }) : r.page;
-        return { total: r.total[0]?.n ?? 0, items };
-      };
-      const LISTS = 'name owner cover coverImageUrl audio songs description isPublic isAlbum status createdAt updatedAt';
-
-      const [songs, lists, people, records] = await remember(JSON.stringify([searchCriteria.$text, req.query.genre, req.query.category, req.query.artist, page, limit]), () => Promise.all([
-        search(Audio, searchCriteria, LIST, 'uploadedBy'),
-        search(Playlist, playlistCriteria, LISTS, 'owner'),
-        search(User, userCriteria, 'name username profileImg createdAt'),
-        search(Album, albumCriteria, LISTS, 'owner'),
+      const [songs, lists, people, records] = await remember(JSON.stringify([query, genre, category, artist, page, limit]), () => Promise.all([
+        Song.public({ text: query, genre, category, artist }, { limit, skip }),
+        Playlist.search(query, { limit, skip }),
+        User.searchArtists(query, limit, skip),
+        Album.search(query, { limit, skip }),
       ]));
-      const { items: audios, total: totalAudios } = songs;
+      const { songs: audios, total: totalAudios } = songs;
       const { items: playlists, total: totalPlaylists } = lists;
       const { items: users, total: totalUsers } = people;
       const { items: albums, total: totalAlbums } = records;
@@ -227,7 +152,7 @@
   // === Stream Audio ===
   exports.streamAudio = async (req, res, next) => {
     try {
-      const audio = await Audio.findById(req.params.id);
+      const audio = await Song.byId(req.params.id);
       // A hidden song answers like a missing one, so nobody can test which ids exist
       if (!canHear(audio, req.user)) return res.status(404).json({ message: 'Audio not found.' });
 
@@ -286,39 +211,32 @@
   // === Update Audio ===
   exports.updateAudio = async (req, res, next) => {
     try {
-      const audio = await Audio.findById(req.params.id);
-      if (!audio) return res.status(404).json({ message: 'Audio not found.' });
-      if (audio.uploadedBy.toString() !== req.user._id.toString() && !['admin', 'moderator'].includes(req.user.role)) {
+      const current = await Song.byId(req.params.id);
+      if (!current) return res.status(404).json({ message: 'Audio not found.' });
+      if (current.uploadedBy !== req.user._id && !['admin', 'moderator'].includes(req.user.role)) {
         return res.status(403).json({ message: 'Forbidden. Not your audio.' });
       }
 
       const { title, genre, isPrivate, singer } = req.body;
-      if (title) audio.title = title.trim();
-      if (genre) audio.genre = genre.trim();
-      if (isPrivate !== undefined) audio.isPrivate = isPrivate === 'true';
-      if (singer) {
-        if (Array.isArray(singer)) {
-          audio.singer = singer.join(',');
-        } else if (typeof singer === 'string') {
-          audio.singer = singer;
-        }
-      }
+      const changes = {
+        title: title?.trim() || undefined,
+        genre: genre?.trim() || undefined,
+        isPrivate: isPrivate === undefined ? undefined : isPrivate === 'true' || isPrivate === true,
+        singer: (Array.isArray(singer) ? singer.join(',') : singer) || undefined,
+      };
 
       if (req.files?.cover?.length) {
         try {
-          const cloudCoverUrl = await uploadToCloudinary(req.files.cover[0].path, 'streamflow/covers', 'image');
-          audio.coverImageUrl = cloudCoverUrl;
+          changes.coverImageUrl = await uploadToCloudinary(req.files.cover[0].path, 'streamflow/covers', 'image');
         } catch (uploadError) {
           console.error("Cloudinary upload failed during audio update:", uploadError);
         }
       }
 
       // If the artist updates the song data, it goes back to pending for moderation
-      if (audio.uploadedBy.toString() === req.user._id.toString()) {
-        audio.status = 'pending';
-      }
+      if (current.uploadedBy === req.user._id) changes.status = 'pending';
 
-      await audio.save();
+      const audio = await Song.update(current._id, changes);
       res.json({ message: 'Audio updated.', audio });
     } catch (err) {
       next(err);
@@ -328,13 +246,13 @@
   // === Delete Audio ===
   exports.deleteAudio = async (req, res, next) => {
     try {
-      const audio = await Audio.findById(req.params.id);
+      const audio = await Song.byId(req.params.id);
       if (!audio) return res.status(404).json({ message: 'Audio not found.' });
-      if (audio.uploadedBy.toString() !== req.user._id.toString()) {
+      if (audio.uploadedBy !== req.user._id) {
         return res.status(403).json({ message: 'Forbidden. Not your audio.' });
       }
 
-      await audio.deleteOne();
+      await Song.remove(audio._id);
       res.json({ message: 'Audio deleted.' });
     } catch (err) {
       next(err);
@@ -344,10 +262,7 @@
   // === Admin Delete Audio ===
   exports.adminDeleteAudio = async (req, res, next) => {
     try {
-      const audio = await Audio.findById(req.params.id);
-      if (!audio) return res.status(404).json({ message: 'Audio not found.' });
-
-      await audio.deleteOne();
+      if (!await Song.remove(req.params.id)) return res.status(404).json({ message: 'Audio not found.' });
       res.json({ message: 'Audio deleted by admin.' });
     } catch (err) {
       next(err);
@@ -358,7 +273,7 @@
   exports.getAdminAllAudios = async (req, res, next) => {
     try {
       // Admin should see ALL audios, regardless of status
-      const audios = await Audio.find().populate('uploadedBy', 'name email');
+      const audios = await Song.all();
       res.json({ count: audios.length, audios });
     } catch (err) {
       next(err);
@@ -370,13 +285,7 @@
     try {
       const { page, limit, skip } = pageOf(req.query, 50);
 
-      const audios = await Audio.find({ status: 'pending' })
-        .populate('uploadedBy', 'name email')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit);
-        
-      const totalCount = await Audio.countDocuments({ status: 'pending' });
+      const { songs: audios, total: totalCount } = await Song.pending({ limit, skip });
 
       res.json({
         count: audios.length,
@@ -393,11 +302,8 @@
   // === Admin Approve Audio ===
   exports.approveAudio = async (req, res, next) => {
     try {
-      const audio = await Audio.findById(req.params.id);
+      const audio = await Song.update(req.params.id, { status: 'approved' });
       if (!audio) return res.status(404).json({ message: 'Audio not found.' });
-      
-      audio.status = 'approved';
-      await audio.save();
       res.json({ message: 'Audio approved successfully.', audio });
     } catch (err) {
       next(err);
@@ -407,11 +313,8 @@
   // === Admin Reject Audio ===
   exports.rejectAudio = async (req, res, next) => {
     try {
-      const audio = await Audio.findById(req.params.id);
+      const audio = await Song.update(req.params.id, { status: 'rejected' });
       if (!audio) return res.status(404).json({ message: 'Audio not found.' });
-      
-      audio.status = 'rejected';
-      await audio.save();
       res.json({ message: 'Audio rejected successfully.', audio });
     } catch (err) {
       next(err);
@@ -421,20 +324,9 @@
   // === Increment Listen Times and Total Listen Seconds ===
   exports.incrementListenTimes = async (req, res, next) => {
     try {
-      const audioId = req.params.id;
-      const listenedSeconds = Math.max(0, Number(req.body?.listenedSeconds) || 0);
-      const isNewPlay = req.body?.isNewPlay !== false;
-      
-      const incObj = { totalListenSeconds: listenedSeconds };
-      if (isNewPlay) {
-        incObj.listenTimes = 1;
-      }
-
-      const audio = await Audio.findByIdAndUpdate(
-        audioId,
-        { $inc: incObj },
-        { new: true }
-      );
+      // Never more than a day at once
+      const seconds = Math.min(86_400, Math.max(0, Number(req.body?.listenedSeconds) || 0));
+      const audio = await Song.addListening(req.params.id, seconds, req.body?.isNewPlay !== false ? 1 : 0);
 
       if (!audio) {
         return res.status(404).json({ message: 'Audio not found' });

@@ -1,9 +1,9 @@
-const dotenv = require('dotenv');
 const app = require('./app');
-
-dotenv.config();
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT , () => {
-    console.log('Server is running on port: ' + PORT);
-});
+app.ready
+  .then(() => app.listen(PORT, () => console.log('Server is running on port: ' + PORT)))
+  .catch((err) => {
+    console.error('❌ The server could not start:', err.message);
+    process.exit(1);
+  });

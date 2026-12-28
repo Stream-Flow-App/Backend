@@ -1,8 +1,7 @@
-const mongoose = require('mongoose');
+const { isId } = require('../utils/ids');
 
 module.exports = function validateObjectId(req, res, next) {
-  const id = req.params.id;
-  if (!mongoose.Types.ObjectId.isValid(id)) {
+  if (!isId(req.params.id)) {
     return res.status(400).json({ message: "Invalid ID format." });
   }
   next();
