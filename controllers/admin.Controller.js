@@ -1,4 +1,5 @@
 const User = require("../models/user.Model");
+const Song = require("../models/song.Model");
 const StaffAction = require("../models/staffAction.Model");
 const hash = require("../utils/hash");
 const refuse = require("../utils/refuse");
@@ -29,15 +30,19 @@ const person = (user) => ({ type: 'user', _id: user._id, name: user.username });
  * Changes somebody's account and writes it down, together or not at all.
  * Whoever asks must still be on the staff at that moment. With `ownToo` false nobody can do it to themselves, so there is always an admin left.
  */
-const change = (req, { ownToo = false } = {}, work) => tx(async (client) => {
-  const { actor, target } = await User.lockPair(client, req.user._id, req.params.username);
-  if (!actor || isSuspended(actor) || actor.role !== req.user.role) throw refuse(403, "Forbidden! Insufficient permissions.");
-  // Moderators do not even learn which names belong to admins
-  if (!target || (actor.role === 'moderator' && target.role === 'admin')) throw refuse(404, "User not found!");
-  if (!ownToo && target._id === actor._id) throw refuse(400, "You cannot do this to your own account. Ask another admin.");
-  if (!mayManage(actor, target)) throw refuse(403, "You cannot manage this user.");
-  return work(client, actor, target);
-});
+const change = async (req, { ownToo = false } = {}, work) => {
+  const result = await tx(async (client) => {
+    const { actor, target } = await User.lockPair(client, req.user._id, req.params.username);
+    if (!actor || isSuspended(actor) || actor.role !== req.user.role) throw refuse(403, "Forbidden! Insufficient permissions.");
+    // Moderators do not even learn which names belong to admins
+    if (!target || (actor.role === 'moderator' && target.role === 'admin')) throw refuse(404, "User not found!");
+    if (!ownToo && target._id === actor._id) throw refuse(400, "You cannot do this to your own account. Ask another admin.");
+    if (!mayManage(actor, target)) throw refuse(403, "You cannot manage this user.");
+    return work(client, actor, target);
+  });
+  Song.countAgain(); // the songs of a closed account are hidden
+  return result;
+};
 
 exports.getUsers = guard(async (req, res) => {
   const { search = '', userType = 'users' } = req.query;

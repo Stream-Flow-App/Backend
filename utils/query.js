@@ -21,4 +21,7 @@ const remember = (key, load, ms = 30_000) => {
   return value;
 };
 
-module.exports = { pageOf, textOf, remember };
+/** Drops the kept answers whose key starts like this, because what they tell has changed. */
+const forget = (start) => { for (const key of kept.keys()) if (key.startsWith(start)) kept.delete(key); };
+
+module.exports = { pageOf, textOf, remember, forget };

@@ -25,11 +25,12 @@ module.exports = function songList({ table, songs, key, extraFields = '', extraC
     return lists.map((l) => ({ ...l, audio: byList.get(l._id) }));
   };
 
-  const find = async (where, values, { owner, full = true, limit = null, skip = 0 } = {}) => {
+  /** `counted` adds to each list how many there are without the limit. */
+  const find = async (where, values, { owner, full = true, limit = null, skip = 0, counted = false } = {}) => {
     const n = values.length;
     const { rows } = await db.query(
-      `SELECT ${FIELDS}, ${owner ? OWNER[owner] : 'l.owner_id'} AS owner
-       FROM (SELECT * FROM ${table} l WHERE ${where} ORDER BY l.created_at DESC, l.id DESC LIMIT $${n + 1} OFFSET $${n + 2}) l JOIN users u ON u.id = l.owner_id
+      `SELECT ${FIELDS}, ${owner ? OWNER[owner] : 'l.owner_id'} AS owner${counted ? ', l.total' : ''}
+       FROM (SELECT *${counted ? ', count(*) OVER ()::int AS total' : ''} FROM ${table} l WHERE ${where} ORDER BY l.created_at DESC, l.id DESC LIMIT $${n + 1} OFFSET $${n + 2}) l JOIN users u ON u.id = l.owner_id
        ORDER BY l.created_at DESC, l.id DESC`,
       [...values, limit, skip],
     );
@@ -101,7 +102,12 @@ module.exports = function songList({ table, songs, key, extraFields = '', extraC
     pendingFor: (viewer, page) => paged(
       `l.status = 'pending' AND ($1 = 'admin' OR l.owner_id = $2 OR NOT EXISTS (SELECT 1 FROM users a WHERE a.id = l.owner_id AND a.role IN ('admin', 'moderator')))`,
       [viewer.role, viewer._id], { owner: 'staff', ...page }),
-    search: (text, page) => paged(`${PUBLIC} AND l.name ILIKE $1`, [contains(text)], { owner: 'public', full: false, ...page }),
+    /** Every name has to be read to find the matches, so they are counted on the way. Past the last page there is no row to tell the total. */
+    search: async (text, page) => {
+      const [where, values] = [`${PUBLIC} AND l.name ILIKE $1`, [contains(text)]];
+      const found = await find(where, values, { owner: 'public', full: false, counted: true, ...page });
+      return { items: found.map(({ total, ...item }) => item), total: found[0]?.total ?? (page.skip ? await count(where, values) : 0) };
+    },
     update: (id, fields, ids) => tx((client) => update(client, id, fields, ids)),
     remove: async (id) => (await db.query(`DELETE FROM ${table} WHERE id = $1`, [String(id)])).rowCount > 0,
 

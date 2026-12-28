@@ -78,3 +78,47 @@ test('part of a name does not reveal a hidden song', async () => {
   await add('Wyvern Two', 'Tarn', { status: 'pending' });
   assert.deepEqual(await find('wyv'), []);
 });
+
+test('playlists and albums are counted over all pages, also past the last one', async () => {
+  const { db } = require('../config/postgres');
+  const owner = await makeUser('artist');
+  for (const table of ['playlists', 'albums']) {
+    await db.query(`INSERT INTO ${table} (name, owner_id, is_public, status) SELECT 'Quokka ' || n, $1, true, 'approved' FROM generate_series(1, 5) n`, [owner._id]);
+    await db.query(`INSERT INTO ${table} (name, owner_id, is_public, status) VALUES ('Quokka hidden', $1, false, 'approved')`, [owner._id]);
+  }
+  const page = async (n) => (await visitor().get('/audios/search').query({ q: 'quokka', limit: 2, page: n })).body;
+  for (const [n, shown] of [[1, 2], [3, 1], [4, 0]]) {
+    const body = await page(n);
+    assert.deepEqual([body.playlists.length, body.totalPlaylists, body.albums.length, body.totalAlbums], [shown, 5, shown, 5], `page ${n}`);
+    assert.equal(body.playlists[0]?.total, undefined);
+  }
+});
+
+test('the order of the words changes neither the songs nor their number', async () => {
+  const owner = await makeUser('artist');
+  for (const title of ['Umber Falcon', 'Falcon', 'Umber', 'Falcon Umber Two']) await makeSong(owner, { title });
+  const read = async (q) => { const { audios, totalAudios } = (await visitor().get('/audios/search').query({ q })).body; return [totalAudios, ...audios.map((s) => s.title)]; };
+  const found = await read('umber falcon');
+  assert.equal(found[0], 4);
+  assert.deepEqual(found.slice(1, 3).sort(), ['Falcon Umber Two', 'Umber Falcon']);
+  assert.deepEqual(await read('falcon umber'), found);
+});
+
+test('the number of songs is right as soon as a song or its owner changes', async () => {
+  const [owner, admin] = [await makeUser('artist'), await makeUser('admin')];
+  const songs = [];
+  for (const title of ['Wombat one', 'Wombat two', 'Wombat three']) songs.push(await makeSong(owner, { title }));
+  // Each question is new to the 30 seconds that whole answers are kept, so only the kept number can be old
+  let limit = 10;
+  const total = async () => (await visitor().get('/audios/search').query({ q: 'wombat', limit: limit++ })).body.totalAudios;
+  assert.equal(await total(), 3);
+  assert.equal((await visitor(admin).delete(`/api/admin/audios/${songs[0]._id}`)).status, 200);
+  assert.equal(await total(), 2);
+  assert.equal((await visitor(admin).put(`/audios/${songs[1]._id}`).field({ title: 'Renamed' })).status, 200);
+  assert.equal(await total(), 1);
+  const ban = (durationHours) => visitor(admin).put(`/api/admin/users/${owner.username}/ban`).send({ durationHours });
+  assert.equal((await ban('forever')).status, 200);
+  assert.equal(await total(), 0);
+  assert.equal((await ban(0)).status, 200);
+  assert.equal(await total(), 1);
+});
