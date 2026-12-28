@@ -2,10 +2,12 @@ const Album = require("../models/album.Model");
 const Song = require("../models/song.Model");
 const { canHear, showTo } = require("../utils/access");
 const { uploadToCloudinary } = require('../utils/cloudinary');
-const { pageOf } = require("../utils/query");
+const { pageOf, textOf } = require("../utils/query");
 const { isId } = require("../utils/ids");
 
 const STAFF = ['admin', 'moderator'];
+/** An artist's edit is reviewed again. */
+const afterEditBy = (user) => (STAFF.includes(user.role) ? undefined : 'pending');
 const yes = (value) => value === 'true' || value === true;
 const asList = (value) => (value === undefined || Array.isArray(value) ? value : [value].filter(Boolean));
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
@@ -71,7 +73,7 @@ const getAlbumById = guard('fetching album', async (req, res) => {
   res.status(200).json({ success: true, album: showTo(req.user, album) });
 });
 
-// Update an album, together with every playlist that is a saved copy of it
+// Update an album. Saved copies follow once the edit is approved
 const updateAlbum = guard('updating album', async (req, res) => {
   const { id } = req.params;
   const { name, description, isPublic, audio } = req.body;
@@ -80,16 +82,15 @@ const updateAlbum = guard('updating album', async (req, res) => {
   if (!album) return fail(res, 404, "Album not found");
 
   // Admins and moderators can edit any album
-  const isStaff = STAFF.includes(req.user.role);
-  if (album.owner !== req.user._id && !isStaff) return fail(res, 403, "Not authorized to update this album");
+  if (album.owner !== req.user._id && !STAFF.includes(req.user.role)) return fail(res, 403, "Not authorized to update this album");
 
   const songs = asList(audio)?.filter(isId);
-  await Album.updateWithCopies(id, {
+  await Album.update(id, {
     name: name || undefined,
-    description: description || undefined,
+    description: textOf(description),
     isPublic: isPublic === undefined ? undefined : yes(isPublic),
     cover: await coverOf(req),
-    status: isStaff ? undefined : 'pending', // an artist's edit is reviewed again
+    status: afterEditBy(req.user),
   }, songs?.length ? songs : undefined);
 
   res.status(200).json({ success: true, album: showTo(req.user, await Album.byId(id)) });
@@ -118,7 +119,7 @@ const addSongToAlbum = guard('adding song to album', async (req, res) => {
 
   const song = await Song.byId(songId);
   if (!canHear(song, req.user)) return fail(res, 404, "Song not found");
-  if (!await Album.addSong(id, song)) return fail(res, 400, "Song is already in the album");
+  if (!await Album.addSong(id, song, { status: afterEditBy(req.user) })) return fail(res, 400, "Song is already in the album");
 
   res.status(200).json({ success: true, album: showTo(req.user, await Album.byId(id)) });
 });
@@ -131,7 +132,7 @@ const removeSongFromAlbum = guard('removing song from album', async (req, res) =
   if (!album) return fail(res, 404, "Album not found");
   if (album.owner !== req.user._id && !STAFF.includes(req.user.role)) return fail(res, 403, "Not authorized to modify this album");
 
-  await Album.removeSong(id, songId);
+  await Album.removeSong(id, songId, { status: afterEditBy(req.user) });
   res.status(200).json({ success: true, album: showTo(req.user, await Album.byId(id)) });
 });
 

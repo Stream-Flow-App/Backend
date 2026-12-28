@@ -57,19 +57,6 @@ test('reviewing an application is saved completely or not at all', async () => {
   assert.equal((await require('../models/user.Model').byId(person._id)).role, 'user');
 });
 
-test('an edited album updates every saved copy of it', async () => {
-  const [artist, fan] = [await makeUser('artist'), await makeUser()];
-  const [a, b] = [await makeSong(artist), await makeSong(artist)];
-  const album = await require('../models/album.Model').create(artist._id, { name: 'Old', isPublic: true, status: 'approved' }, [a._id]);
-  const saved = await visitor(fan).post('/api/playlists').send({ name: 'Old', originalId: album._id, audio: [a.id] });
-  assert.equal(saved.body.playlist.originalId, album._id);
-
-  await visitor(artist).put(`/api/albums/${album._id}`).send({ name: 'New', audio: [b.id, a.id] });
-  const { playlists } = (await visitor(fan).get('/api/playlists/me')).body;
-  assert.equal(playlists[0].name, 'New');
-  assert.deepEqual(playlists[0].audio.map((s) => s._id), [b.id, a.id]);
-});
-
 test('search finds a name with or without its accents, and any of the words', async () => {
   const song = await makeSong(await makeUser('artist'), { singer: 'Zoé Quantique', title: 'Running Lights' });
   for (const q of ['zoe', 'Zoé', 'run', 'nothing lights']) {

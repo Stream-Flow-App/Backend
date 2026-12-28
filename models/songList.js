@@ -9,6 +9,7 @@ const { isId } = require('../utils/ids');
 module.exports = function songList({ table, songs, key, extraFields = '', extraColumns = {} }) {
   const COLUMNS = { name: 'name', description: 'description', cover: 'cover', isPublic: 'is_public', status: 'status', ...extraColumns };
   const FIELDS = `l.id AS "_id", l.name, l.cover, l.description, l.is_public AS "isPublic", l.status, l.created_at AS "createdAt", l.updated_at AS "updatedAt"${extraFields}`;
+  const FIRST_COVER = `(SELECT s.cover_image_url FROM ${songs} ls JOIN songs s ON s.id = ls.song_id WHERE ls.${key} = $1 ORDER BY ls.position LIMIT 1)`;
   const PUBLIC = "l.is_public AND l.status = 'approved'";
 
   /** Puts the songs of all these lists in place with one query. `full` false gives only their ids. */
@@ -56,8 +57,18 @@ module.exports = function songList({ table, songs, key, extraFields = '', extraC
     if (ids) await setSongs(client, id, ids);
   };
 
+  /** Without a cover of its own, a list shows the one of its first song. */
+  const create = async (client, ownerId, fields, ids = []) => {
+    const { rows } = await client.query(`INSERT INTO ${table} (name, owner_id) VALUES ($1, $2) RETURNING id`, [fields.name, ownerId]);
+    await update(client, rows[0].id, fields, ids);
+    await client.query(`UPDATE ${table} SET cover = ${FIRST_COVER} WHERE id = $1 AND cover = 'No Cover' AND ${FIRST_COVER} IS NOT NULL`, [rows[0].id]);
+    const { rows: made } = await client.query(`SELECT ${FIELDS}, l.owner_id AS owner FROM ${table} l WHERE l.id = $1`, [rows[0].id]);
+    return (await withSongs(made, false, client))[0];
+  };
+
   return {
     setSongs,
+    createWith: create,
     updateWith: update,
     byId: async (id, options) => (await find('l.id = $1', [String(id)], options))[0] || null,
     byOwner: (userId, options) => paged('l.owner_id = $1', [userId], options),
@@ -68,29 +79,28 @@ module.exports = function songList({ table, songs, key, extraFields = '', extraC
     update: (id, fields, ids) => tx((client) => update(client, id, fields, ids)),
     remove: async (id) => (await db.query(`DELETE FROM ${table} WHERE id = $1`, [String(id)])).rowCount > 0,
 
-    create: (ownerId, fields, ids = []) => tx(async (client) => {
-      const { rows } = await client.query(`INSERT INTO ${table} (name, owner_id) VALUES ($1, $2) RETURNING id`, [fields.name, ownerId]);
-      await update(client, rows[0].id, fields, ids);
-      const { rows: made } = await client.query(`SELECT ${FIELDS}, l.owner_id AS owner FROM ${table} l WHERE l.id = $1`, [rows[0].id]);
-      return (await withSongs(made, false, client))[0];
-    }),
+    create: (ownerId, fields, ids) => tx((client) => create(client, ownerId, fields, ids)),
 
-    /** Adds a song at the end. The first song also gives the list its cover. False when it is already there. */
-    addSong: (id, song) => tx(async (client) => {
+    /** Adds a song at the end. The first song also gives the list its cover. False when it is already there. `also` is saved together with it. */
+    addSong: (id, song, also) => tx(async (client) => {
       await client.query(`SELECT 1 FROM ${table} WHERE id = $1 FOR UPDATE`, [id]); // two songs added together get two places
       const { rows } = await client.query(
         `INSERT INTO ${songs} (${key}, song_id, position) SELECT $1, $2, COALESCE(max(position), 0) + 1 FROM ${songs} WHERE ${key} = $1
          ON CONFLICT DO NOTHING RETURNING position`, [id, song._id]);
       if (!rows.length) return false;
       await client.query(`UPDATE ${table} SET updated_at = now(), cover = CASE WHEN $3 AND cover = 'No Cover' THEN $2 ELSE cover END WHERE id = $1`, [id, song.coverImageUrl, rows[0].position === 1]);
+      if (also) await also(client);
       return true;
     }),
 
-    /** Removes a song, and takes the cover from the song that is first now. */
-    removeSong: (id, songId) => tx(async (client) => {
-      await client.query(`DELETE FROM ${songs} WHERE ${key} = $1 AND song_id = $2`, [id, songId]);
+    /** Removes a song. If the list showed that song's cover, it now shows the one of its first song. A cover of its own stays. */
+    removeSong: (id, songId, also) => tx(async (client) => {
+      const { rows } = await client.query(
+        `DELETE FROM ${songs} ls USING songs s WHERE s.id = ls.song_id AND ls.${key} = $1 AND ls.song_id = $2 RETURNING s.cover_image_url AS cover`, [id, songId]);
+      if (!rows.length) return;
       await client.query(
-        `UPDATE ${table} SET updated_at = now(), cover = COALESCE((SELECT s.cover_image_url FROM ${songs} ls JOIN songs s ON s.id = ls.song_id WHERE ls.${key} = $1 ORDER BY ls.position LIMIT 1), 'No Cover') WHERE id = $1`, [id]);
+        `UPDATE ${table} SET updated_at = now(), cover = CASE WHEN cover IN ('No Cover', $2) THEN COALESCE(${FIRST_COVER}, 'No Cover') ELSE cover END WHERE id = $1`, [id, rows[0].cover]);
+      if (also) await also(client);
     }),
   };
 };

@@ -40,10 +40,11 @@ exports.getPublicUser = async function (req, res) {
 
 exports.showProfile = async function (req, res) {
   try {
-    const { name, username, phone, role, profileImg } = req.user;
+    const { _id: id, name, username, phone, role, profileImg } = req.user;
     res.status(200).json({
       message: 'User profile fetched successfully.',
       user: {
+        id, // the website compares it with the owner of a playlist or an album
         name,
         username,
         phone,

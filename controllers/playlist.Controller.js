@@ -1,10 +1,12 @@
 const Playlist = require("../models/playlist.Model");
+const Album = require("../models/album.Model");
 const Song = require("../models/song.Model");
 const { canHear, showTo } = require("../utils/access");
-const { pageOf } = require("../utils/query");
+const { pageOf, textOf } = require("../utils/query");
 const { isId } = require("../utils/ids");
 
 const STAFF = ['admin', 'moderator'];
+const SAVED = "This is a saved album. It follows the artist's album, so it cannot be changed";
 const yes = (value) => value === 'true' || value === true;
 const asList = (value) => (value === undefined || Array.isArray(value) ? value : [value].filter(Boolean));
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
@@ -33,6 +35,16 @@ const createPlaylist = guard('creating playlist', async (req, res) => {
   const { name, description, isPublic, isAlbum, coverUrl, originalId, audio } = req.body;
   if (!name) return fail(res, 400, "Playlist name is required");
 
+  // Saving an album: the copy is made from the album itself, not from what the browser sent
+  const source = await Playlist.sourceOf(originalId);
+  if (source.sourceAlbum) {
+    const album = await Album.byId(source.sourceAlbum, { full: false });
+    const mayOpen = album && ((album.isPublic && album.status === 'approved') || album.owner === req.user._id || STAFF.includes(req.user.role));
+    if (!mayOpen) return fail(res, 403, "This album is not available");
+    const { id, isNew } = await Playlist.saveCopy(req.user._id, { name: album.name, description: album.description, cover: album.cover, ...source }, album.audio);
+    return res.status(isNew ? 201 : 200).json({ success: true, playlist: await Playlist.byId(id, { full: false }) });
+  }
+
   const playlist = await Playlist.create(req.user._id, {
     name,
     description,
@@ -40,7 +52,7 @@ const createPlaylist = guard('creating playlist', async (req, res) => {
     isAlbum: yes(isAlbum),
     status: yes(isAlbum) ? 'pending' : 'approved',
     cover: req.file ? req.file.path.replace(/\\/g, '/') : coverUrl || undefined,
-    ...await Playlist.sourceOf(originalId),
+    ...source,
   }, asList(audio) || []);
 
   res.status(201).json({ success: true, playlist });
@@ -89,10 +101,11 @@ const updatePlaylist = guard('updating playlist', async (req, res) => {
   // Admins and moderators can edit any playlist
   const isStaff = STAFF.includes(req.user.role);
   if (playlist.owner !== req.user._id && !isStaff) return fail(res, 403, "Not authorized to update this playlist");
+  if (playlist.isSavedAlbum) return fail(res, 400, SAVED);
 
   await Playlist.update(id, {
     name: name || undefined,
-    description: description || undefined,
+    description: textOf(description),
     isPublic: isPublic === undefined ? undefined : yes(isPublic),
     cover: req.file ? req.file.path.replace(/\\/g, '/') : coverUrl || undefined,
     status: playlist.isAlbum && !isStaff ? 'pending' : undefined, // an artist's edit is reviewed again
@@ -121,6 +134,7 @@ const addSongToPlaylist = guard('adding song to playlist', async (req, res) => {
   const playlist = await Playlist.byId(id, { full: false });
   if (!playlist) return fail(res, 404, "Playlist not found");
   if (playlist.owner !== req.user._id) return fail(res, 403, "Not authorized to modify this playlist");
+  if (playlist.isSavedAlbum) return fail(res, 400, SAVED);
 
   const song = await Song.byId(songId);
   if (!canHear(song, req.user)) return fail(res, 404, "Song not found");
@@ -136,6 +150,7 @@ const removeSongFromPlaylist = guard('removing song from playlist', async (req, 
   const playlist = await Playlist.byId(id, { full: false });
   if (!playlist) return fail(res, 404, "Playlist not found");
   if (playlist.owner !== req.user._id && !STAFF.includes(req.user.role)) return fail(res, 403, "Not authorized to modify this playlist");
+  if (playlist.isSavedAlbum) return fail(res, 400, SAVED);
 
   await Playlist.removeSong(id, songId);
   res.status(200).json({ success: true, playlist: showTo(req.user, await Playlist.byId(id)) });
@@ -150,8 +165,8 @@ const clonePlaylist = guard('cloning playlist', async (req, res) => {
   if (!original.isPublic && original.owner !== req.user._id) return fail(res, 403, "Not authorized to clone this playlist");
 
   const { name, description, cover, audio } = original;
-  const copy = await Playlist.create(req.user._id, { name, description, cover, sourcePlaylist: id }, audio);
-  res.status(201).json({ success: true, playlist: showTo(req.user, await Playlist.byId(copy._id)) });
+  const copy = await Playlist.saveCopy(req.user._id, { name, description, cover, sourcePlaylist: id }, audio);
+  res.status(copy.isNew ? 201 : 200).json({ success: true, playlist: showTo(req.user, await Playlist.byId(copy.id)) });
 });
 
 module.exports = {

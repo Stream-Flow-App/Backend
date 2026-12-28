@@ -487,6 +487,7 @@ Base path: `/api/playlists`
 | `isPublic` | Boolean | No | Defaults to `false` |
 | `isAlbum` | Boolean | No | If `true`, creates an album requiring approval |
 | `audio` | Array[ObjectId] | No | Initial audio track IDs |
+| `originalId` | ObjectId | No | An album to save to the library. The copy is made from the album itself, and saving it again returns the copy that is already there with `200` |
 
 #### Response `201 Created`
 ```json
@@ -515,6 +516,8 @@ Public playlists are accessible to anyone. Private playlists require the request
 **Endpoint:** `PUT /api/playlists/:id`
 **Authentication:** Required (owner only)
 **Content-Type:** `application/json`
+
+A saved album (`isSavedAlbum: true`) follows the artist's album, so it cannot be edited and its songs cannot be changed (`400`). It can be deleted.
 
 ---
 
@@ -546,7 +549,7 @@ If the playlist has no cover art, it automatically inherits the first song's `co
 
 ### 4.8 Clone Playlist
 
-Duplicates an existing public playlist or album into the user's personal library.
+Duplicates an existing public playlist or album into the user's personal library. Cloning it again returns the copy that is already there with `200`.
 
 **Endpoint:** `POST /api/playlists/clone/:id`
 **Authentication:** Required
@@ -699,7 +702,7 @@ Access rules:
 
 ### 5.5 Update Album
 
-Owner or admin/moderator can update album fields. Editing does **not** revert the album status to `pending` — the existing status is preserved.
+Owner or admin/moderator can update album fields. An artist's edit sets the album back to `pending`, and saved copies follow once it is approved. An edit by the staff keeps the status and reaches saved copies right away. The same goes for adding or removing one song.
 
 **Endpoint:** `PUT /api/albums/:id`  
 **Authentication:** Required (owner, admin, or moderator)  

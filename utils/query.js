@@ -5,6 +5,9 @@ const pageOf = (query, fallback) => {
   return { page, limit, skip: (page - 1) * limit };
 };
 
+/** A text field: left alone when it was not sent, back to the default when it was emptied. */
+const textOf = (value, empty = 'No Description') => (value === undefined ? undefined : String(value ?? '').trim() || empty);
+
 const kept = new Map();
 
 /** Keeps an answer for 30 seconds. People searching the same thing at once share one lookup. */
@@ -18,4 +21,4 @@ const remember = (key, load, ms = 30_000) => {
   return value;
 };
 
-module.exports = { pageOf, remember };
+module.exports = { pageOf, textOf, remember };
