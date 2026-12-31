@@ -1,0 +1,130 @@
+# All of Streamflow, ready to run. Nothing to build and nothing to fill in:
+#
+#   docker compose -f compose.run.yaml up -d --wait
+#
+# Then open http://localhost:5295. Emails the app sends arrive at http://localhost:8127.
+# The first start makes its own secrets, tables, demo music and admin. This shows the admin's password:
+#
+#   docker compose -p streamflow-app exec api cat /keys/admin
+#
+# Sign in as admin@streamflow.local, or as the demo artist lunavale@streamflow.local with the same password.
+#
+#   docker compose -p streamflow-app down                 stops it and keeps the data
+#   docker compose -p streamflow-app down --volumes       stops it and deletes the data
+name: streamflow-app
+
+x-common: &common
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+services:
+  # Runs first and ends: the passwords of the databases and the admin, and the keys of the server.
+  keys:
+    <<: *common
+    image: zackriver/streamflow-api:1.0.0
+    restart: "no"
+    user: root
+    entrypoint: ["keys.sh"]
+    command: []
+    healthcheck: { disable: true }
+    network_mode: none
+    volumes: [keys:/keys]
+
+  # Accounts, songs, albums, playlists and everything else that points to each other.
+  postgres:
+    <<: *common
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: streamflow
+      POSTGRES_DB: streamflow
+      POSTGRES_PASSWORD_FILE: /keys/postgres
+    volumes: ["postgres:/var/lib/postgresql/data", "keys:/keys:ro"]
+    networks: [data]
+    depends_on:
+      keys: { condition: service_completed_successfully }
+    healthcheck:
+      # Over TCP: the first start answers on the socket before it is ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U streamflow"]
+      interval: 3s
+      retries: 40
+    mem_limit: 512m
+
+  # Remembers where each player stopped.
+  mongo:
+    <<: *common
+    image: mongo:8.0
+    command: --wiredTigerCacheSizeGB 0.25 --quiet
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: streamflow
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /keys/mongo
+    volumes: ["mongo:/data/db", "mongo-config:/data/configdb", "keys:/keys:ro"]
+    networks: [data]
+    depends_on:
+      keys: { condition: service_completed_successfully }
+    healthcheck:
+      # By its network name: the first start answers on 127.0.0.1 before it is ready.
+      test: ["CMD", "mongosh", "--quiet", "mongodb://mongo:27017/", "--eval", "db.adminCommand('ping').ok"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 2s
+    mem_limit: 768m
+
+  # Brings the tables up to date, fills an empty database, then ends. DEMO=false leaves the music out.
+  setup:
+    <<: *common
+    image: zackriver/streamflow-setup:1.0.0
+    restart: "no"
+    environment:
+      DEMO: ${DEMO:-true}
+    volumes: ["uploads:/app/uploads", "keys:/keys:ro"]
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *common
+    image: zackriver/streamflow-api:1.0.0
+    init: true
+    environment:
+      BASE_URL: ${BASE_URL:-http://localhost:5295}
+      # Passwords and cookies travel openly on http. Only this computer may do that.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      EMAIL_USER: ${EMAIL_USER:-hello@streamflow.local}
+      SMTP_URL: ${SMTP_URL:-smtp://mail:1025}
+    volumes: ["uploads:/app/uploads", "keys:/keys:ro"]
+    networks: [data, front]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      mongo: { condition: service_healthy }
+    mem_limit: 512m
+
+  # A mailbox for this computer only. It catches every email.
+  mail:
+    <<: *common
+    image: axllent/mailpit:v1.31
+    ports: ["127.0.0.1:8127:8025"]
+    networks: [front]
+    mem_limit: 64m
+
+  # The one door: the website, and the way to the API.
+  web:
+    <<: *common
+    image: zackriver/streamflow-web:1.0.0
+    ports: [{ host_ip: 127.0.0.1, published: "${PORT:-5295}", target: 80 }]
+    networks: [front]
+    depends_on:
+      api: { condition: service_healthy }
+    mem_limit: 128m
+
+networks:
+  # No way in or out: only the server reaches the databases.
+  data: { internal: true }
+  front:
+
+volumes:
+  keys:
+  postgres:
+  mongo:
+  mongo-config:
+  uploads:

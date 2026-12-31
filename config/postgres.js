@@ -5,7 +5,8 @@ let pool;
 function connect() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is missing');
   const url = new URL(process.env.DATABASE_URL);
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  // A database beside the server, such as in Docker, says so with ?sslmode=disable
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.searchParams.get('sslmode') === 'disable';
   url.searchParams.delete('sslmode'); // decided below, or it would override the ssl option
   // Set DATABASE_CA to the certificate from Supabase to also check who is answering.
   const ca = process.env.DATABASE_CA?.replace(/\\n/g, '\n');

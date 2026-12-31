@@ -42,6 +42,15 @@ test('without a Brevo key an email goes through Gmail', async (t) => {
   assert.deepEqual(sent, [{ from: 'support@example.com', to: 'fan@example.com', subject: 'Hello', html: 'Hi' }]);
 });
 
+test('with SMTP_URL an email goes through that mail server', async (t) => {
+  process.env.SMTP_URL = 'smtp://mail:1025';
+  t.after(() => { delete process.env.SMTP_URL; });
+  const sent = [];
+  t.mock.method(nodemailer, 'createTransport', ({ url }) => ({ sendMail: async (mail) => sent.push([url, mail.to]) }));
+  await sendEmail('fan@example.com', 'Hello', 'Hi');
+  assert.deepEqual(sent, [['smtp://mail:1025', 'fan@example.com']]);
+});
+
 test('an email without a receiver is refused', () => assert.rejects(sendEmail('', 'Hello', 'Hi'), /no receiver/));
 
 const good = { name: 'Fan', email: 'fan@example.com', subject: 'Hi\r\nthere', message: 'First <b>line</b>\nSecond' };

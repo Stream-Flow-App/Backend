@@ -48,6 +48,8 @@ const corsOptions = {
       "https://streamflowonline-rose.vercel.app",
       "https://streamflow-online.vercel.app",
       "https://backend-q3z0.onrender.com",
+      // Wherever this copy runs
+      process.env.BASE_URL,
     ];
 
     if (allowedOrigins.indexOf(origin) !== -1) {

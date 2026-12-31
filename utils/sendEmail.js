@@ -28,9 +28,13 @@ const viaGmail = (from, mail) => nodemailer.createTransport({
   connectionTimeout: WAIT,
 }).sendMail({ from, ...mail });
 
-/** Sends one email from EMAIL_USER, or throws. With BREVO_API_KEY it goes through Brevo, otherwise through Gmail. */
+/** Any mail server, for example smtp://mail:1025 */
+const viaSmtp = (from, mail) => nodemailer.createTransport({ url: process.env.SMTP_URL, connectionTimeout: WAIT }).sendMail({ from, ...mail });
+
+/** Sends one email from EMAIL_USER, or throws. Through Brevo with BREVO_API_KEY, a mail server with SMTP_URL, otherwise Gmail. */
 exports.sendEmail = async (to, subject, html, { replyTo } = {}) => {
   const from = process.env.EMAIL_USER;
   if (!to || !from) throw new Error(to ? 'EMAIL_USER is missing' : 'The email has no receiver');
-  await (process.env.BREVO_API_KEY ? viaBrevo : viaGmail)(from, { to, subject, html, ...(replyTo && { replyTo }) });
+  const send = process.env.BREVO_API_KEY ? viaBrevo : process.env.SMTP_URL ? viaSmtp : viaGmail;
+  await send(from, { to, subject, html, ...(replyTo && { replyTo }) });
 };

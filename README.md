@@ -24,9 +24,35 @@ Node.js, Express 5, PostgreSQL, MongoDB, JWT, Cloudinary for songs and images, a
 
 **Why two databases?** Accounts, songs, albums, playlists, favourites and applications all point to each other, so they live in PostgreSQL. Deleting a song also takes it out of every playlist, a song cannot be in a list twice, and approving an artist changes the application, the role and the notification together or not at all. MongoDB keeps one thing: where each person's player stopped, a small document that is replaced every few seconds. If MongoDB is down, the app still works.
 
-## Run it
+## Run it with Docker
 
-You need Node.js 22 and a PostgreSQL database, such as Supabase. The tables are made on the first start. MongoDB is optional. Uploads need a Cloudinary account, and password reset emails need a Brevo or a Gmail account.
+You need only Docker, with Compose 2.34 or newer. This starts everything, with nothing to fill in:
+
+```bash
+docker compose -f oci://docker.io/zackriver/streamflow up -d --wait -y
+```
+
+Open `http://localhost:5295`. There are nine demo songs by three invented artists, written note by note by [`docker/demo/make.js`](docker/demo/make.js). Emails arrive at `http://localhost:8127`, and songs and pictures stay on your disk.
+
+The first start makes an admin with its own password. This shows it:
+
+```bash
+docker compose -p streamflow-app exec api cat /keys/admin
+```
+
+Sign in as `admin@streamflow.local`, or as the demo artist `lunavale@streamflow.local` with the same password.
+
+| To | Run |
+| --- | --- |
+| Stop it and keep the data | `docker compose -p streamflow-app down` |
+| Stop it and delete the data | `docker compose -p streamflow-app down --volumes` |
+| Build the images yourself | `FRONTEND=../Frontend scripts/images.sh`, then `docker compose -f compose.run.yaml up -d --wait` |
+
+It is made for one computer: every address is open to this computer only.
+
+## Run it without Docker
+
+You need Node.js 22 and a PostgreSQL database, such as Supabase. The tables are made on the first start. MongoDB is optional. Without a Cloudinary account, uploads stay in the `uploads` folder. Password reset emails need Brevo, Gmail or another mail server.
 
 ```bash
 npm install
@@ -42,7 +68,7 @@ The API opens on `http://localhost:3000`, with the reference on `/` and Swagger 
 npm test
 ```
 
-215 tests start the real API against a temporary PostgreSQL and MongoDB. They check sign-in, roles, who can hear a song, how playlists and albums are saved, and what the database promises. They need no `.env` file and never touch live data. The first run downloads a MongoDB test program. GitHub Actions runs them on every push to `main` and on every pull request.
+221 tests start the real API against a temporary PostgreSQL and MongoDB. They check sign-in, roles, who can hear a song, how playlists and albums are saved, and what the database promises. They need no `.env` file and never touch live data. The first run downloads a MongoDB test program. GitHub Actions runs them on every push to `main` and on every pull request.
 
 ## Move from the old MongoDB version
 
@@ -58,6 +84,7 @@ Set `DATABASE_URL` and `COPY_FROM_MONGO=true`, keep `MONGO_URI`, and start the s
 | `models` | The queries, one file for each kind of data |
 | `db/migrations` | The tables, as SQL files that run once, in order |
 | `utils/access.js` | The one rule for who can hear a song |
+| `docker` | The start of a fresh copy: its secrets, admin and demo music |
 | `test` | The tests |
 | `_docs` | API reference and technical notes |
 

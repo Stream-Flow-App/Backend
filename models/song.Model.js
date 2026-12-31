@@ -134,7 +134,8 @@ exports.public = ({ text, ...asked }, page) => {
 const MOST_NAMES = 200;
 /**
  * The genres and artists to choose from, the most used first. Each list leaves out its own filter,
- * so another name can be chosen, and every name on it finds a song. An artist gets the picture of an uploader who has one.
+ * so another name can be chosen, and every name on it finds a song. An artist gets the picture of an uploader who has one,
+ * their own account before anybody they made a song with.
  */
 exports.publicNames = async (asked) => {
   const read = async (table, own, more = '') => {
@@ -145,7 +146,7 @@ exports.publicNames = async (asked) => {
   };
   const [genres, artists] = await Promise.all([
     read('genres', 'genre'),
-    read('artists', 'artist', `, (array_agg(u.profile_img ORDER BY s.created_at DESC) FILTER (WHERE u.profile_img <> 'No Profile Picture'))[1] AS image`),
+    read('artists', 'artist', `, (array_agg(u.profile_img ORDER BY name_key(u.name) = name_key(link.name) DESC, s.created_at DESC) FILTER (WHERE u.profile_img <> 'No Profile Picture'))[1] AS image`),
   ]);
   return { genres, artists };
 };

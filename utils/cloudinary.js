@@ -7,6 +7,9 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
+/** Without a Cloudinary account the files stay in the uploads folder, and this server hands them out. */
+const keepsFiles = () => !process.env.CLOUDINARY_CLOUD_NAME;
+
 /**
  * Uploads a local file to Cloudinary and removes the local file upon success.
  * @param {String} localFilePath - Path to the local file
@@ -17,6 +20,7 @@ cloudinary.config({
 const uploadToCloudinary = async (localFilePath, folder, resourceType = 'auto') => {
   try {
     if (!localFilePath) return null;
+    if (keepsFiles()) return `/${localFilePath.replace(/\\/g, '/')}`;
     
     // Upload to cloudinary
     const response = await cloudinary.uploader.upload(localFilePath, {
